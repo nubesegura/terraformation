@@ -349,6 +349,7 @@ Los principales (lista completa en [`infra/template.yaml`](../infra/template.yam
 | `EnableXRay` | `false` | Trazado X-Ray |
 | `ThrottlingRateLimit/BurstLimit` | `20/40` | Throttling del API |
 | `ExtraWebOrigin` | vacío | Origen extra (CORS/Cognito) para desarrollo local |
+| `WebAclArn` | vacío | ARN de un Web ACL WAFv2 compartido existente (alcance CLOUDFRONT, `us-east-1`, `arn:aws:wafv2:us-east-1:<account-id>:global/webacl/<name>/<id>`) asociado a CloudFront. Vacío = sin WAF. El stack nunca crea un Web ACL. En prod se pasa con la variable de entorno `EXTRA_PARAMS` (`EXTRA_PARAMS=WebAclArn=<arn>`); el ARN se lee de SSM `/addons/org/waf/web-acl-arn` en `us-east-1` |
 | `EnablePlansApi` | `false` | Habilita `POST /api/plans` |
 | `EnableBedrockSummary` / `BedrockModelId` | `false` / Claude Haiku | Resumen con IA (requiere acceso al modelo en Bedrock) |
 

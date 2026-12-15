@@ -26,7 +26,7 @@ Create the `dev` (branch `develop`) and `prod` (branch `main`) environments, nam
 | variable | `AWS_REGION` | Region of the states bucket (the stack must be deployed there) |
 | variable | `STATE_BUCKET` | Existing S3 bucket that holds the states |
 | variable | `ARTIFACT_BUCKET` | (optional) Artifacts bucket. If omitted it is derived from the standard `bckt-<region>-terraformation-artifacts-<account>-<env>` and created if missing. If set, it is treated as externally owned: it is used but never created or reconfigured |
-| variable | `EXTRA_PARAMS` | Extra parameters, e.g. `EnablePlansApi=true` |
+| variable | `EXTRA_PARAMS` | Extra parameters, e.g. `EnablePlansApi=true`. On `prod`, attach the shared WAF Web ACL with `EXTRA_PARAMS=WebAclArn=arn:aws:wafv2:us-east-1:<account-id>:global/webacl/<name>/<id>` (read the ARN from SSM `/addons/org/waf/web-acl-arn` in `us-east-1`; the validation regex of `deploy.yml` accepts ARNs) |
 | variable | `BOUNDARY_POLICY_NAME` | (optional) Name of the IAM permissions boundary policy; the ARN is derived from the account. Empty = no boundary |
 
 The workflow always deploys with `ManageBucketNotifications=false` (the states bucket owner enables EventBridge). Artifacts go under the prefix `terraformation/<env>/` of `ARTIFACT_BUCKET`.
