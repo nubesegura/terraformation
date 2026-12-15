@@ -231,6 +231,7 @@ make check
 export STATE_BUCKET=<states-bucket>
 # ARTIFACT_BUCKET is optional: if omitted it is derived from the naming standard
 # (bckt-<region>-terraformation-artifacts-<account>-<env>) and `make deploy` creates it if missing.
+# If you set it, the bucket is externally owned: it is only used, never created or reconfigured.
 export REGION=<states-bucket-region>
 export ENV=dev
 
@@ -241,6 +242,9 @@ make changeset ENV=$ENV REGION=$REGION STATE_BUCKET=$STATE_BUCKET
 make deploy ENV=$ENV REGION=$REGION STATE_BUCKET=$STATE_BUCKET
 #   With extra parameters, for example:
 #   make deploy ... EXTRA_PARAMS="LockAlertMinutes=45 EnablePlansApi=true EnableXRay=true"
+#   Shared accounts (bucket owner already enabled EventBridge, IAM boundary policy required):
+#   make deploy ... MANAGE_NOTIFICATIONS=false BOUNDARY_POLICY_NAME=<boundary-policy-name> ARTIFACT_BUCKET=<bucket>
+#   (the boundary ARN is derived from the caller account; stack tags are set by the Makefile: TEAM_OWNER, REPO_NAME)
 
 # 4) Create your Cognito user (no self sign-up; you will receive a temporary password by email)
 make create-user ENV=$ENV REGION=$REGION EMAIL=you@example.com
@@ -435,7 +439,7 @@ side by side, so a missing translation fails at compile time.
 The branch flow (`main` = prod, `develop` = dev, `feature/*`), the GitHub *environments*
 (`dev`, `prod`) with their variables and secrets, and the `gh` commands to create them are in
 [`docs/GITFLOW.md`](docs/GITFLOW.md). Workflows: `.github/workflows/ci.yml` (backend, templates, frontend)
-and `deploy.yml` (OIDC → AWS; `develop` → `dev`, `main` → `prod`).
+and `deploy.yml` (OIDC → AWS; manual dispatch only, with the environment `dev` or `prod` as input).
 
 > **Note**: GitHub *environments*, variables/secrets and branch protection rules are repository settings
 > that must be created by a repository admin. Everything is documented with the exact commands.

@@ -3,8 +3,8 @@
 
 | Rama | Propósito | Se crea desde | Se integra en |
 |---|---|---|---|
-| `main` | Producción. Cada merge es desplegable (`prod`). | — | — |
-| `develop` | Integración continua (despliega a `dev`). | `main` | `main` (PR) |
+| `main` | Producción. Cada merge es desplegable (`prod`, a mano). | — | — |
+| `develop` | Integración continua (integración; `dev` se despliega a mano). | `main` | `main` (PR) |
 | `feature/<tema>` | Trabajo nuevo. | `develop` | `develop` (PR) |
 
 Reglas recomendadas (configúralas en *Settings → Branches*):
@@ -15,7 +15,8 @@ Reglas recomendadas (configúralas en *Settings → Branches*):
 
 ## Environments de GitHub
 
-Crea los environments `dev` (rama `develop`) y `prod` (rama `main`) (*Settings → Environments*). En `prod`, activa
+El despliegue es **solo manual**: *Actions → Deploy → Run workflow*, eligiendo `dev` o `prod` (sin disparo por push).
+Crea los environments `dev` (rama `develop`) y `prod` (rama `main`), con los nombres exactos `dev` y `prod` (el subject de confianza OIDC termina en `:environment:<env>`) (*Settings → Environments*). En `prod`, activa
 **Required reviewers**. Cada environment lleva:
 
 | Tipo | Nombre | Ejemplo / descripción |
@@ -23,8 +24,11 @@ Crea los environments `dev` (rama `develop`) y `prod` (rama `main`) (*Settings �
 | secret | `ROLE_ARN` | Rol IAM asumible por OIDC (GitHub → AWS) con permisos de CloudFormation |
 | variable | `AWS_REGION` | Región del bucket de states (el stack debe desplegarse ahí) |
 | variable | `STATE_BUCKET` | Bucket S3 existente con los states |
-| variable | `ARTIFACT_BUCKET` | (opcional) Bucket de artefactos. Si se omite se deriva del estándar `bckt-<region>-terraformation-artifacts-<cuenta>-<env>` y se crea si no existe |
+| variable | `ARTIFACT_BUCKET` | (opcional) Bucket de artefactos. Si se omite se deriva del estándar `bckt-<region>-terraformation-artifacts-<cuenta>-<env>` y se crea si no existe. Si se indica, se trata como externo: se usa pero nunca se crea ni se reconfigura |
 | variable | `EXTRA_PARAMS` | Parámetros extra, p. ej. `EnablePlansApi=true` |
+| variable | `BOUNDARY_POLICY_NAME` | (opcional) Nombre de la política boundary de IAM; el ARN se deriva de la cuenta. Vacío = sin boundary |
+
+El workflow siempre despliega con `ManageBucketNotifications=false` (el dueño del bucket de states habilita EventBridge). Los artefactos van bajo el prefijo `terraformation/<env>/` de `ARTIFACT_BUCKET`.
 
 Comandos (`gh` CLI, ejecútalos tú):
 
