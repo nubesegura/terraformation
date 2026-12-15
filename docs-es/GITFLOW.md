@@ -25,7 +25,7 @@ Crea los environments `dev` (rama `develop`) y `prod` (rama `main`), con los nom
 | variable | `AWS_REGION` | Región del bucket de states (el stack debe desplegarse ahí) |
 | variable | `STATE_BUCKET` | Bucket S3 existente con los states |
 | variable | `ARTIFACT_BUCKET` | (opcional) Bucket de artefactos. Si se omite se deriva del estándar `bckt-<region>-terraformation-artifacts-<cuenta>-<env>` y se crea si no existe. Si se indica, se trata como externo: se usa pero nunca se crea ni se reconfigura |
-| variable | `EXTRA_PARAMS` | Parámetros extra, p. ej. `EnablePlansApi=true` |
+| variable | `EXTRA_PARAMS` | Parámetros extra, p. ej. `EnablePlansApi=true`. En `prod`, se asocia el Web ACL WAF compartido con `EXTRA_PARAMS=WebAclArn=arn:aws:wafv2:us-east-1:<account-id>:global/webacl/<name>/<id>` (el ARN se lee de SSM `/addons/org/waf/web-acl-arn` en `us-east-1`; la regex de validación de `deploy.yml` acepta ARN) |
 | variable | `BOUNDARY_POLICY_NAME` | (opcional) Nombre de la política boundary de IAM; el ARN se deriva de la cuenta. Vacío = sin boundary |
 
 El workflow siempre despliega con `ManageBucketNotifications=false` (el dueño del bucket de states habilita EventBridge). Los artefactos van bajo el prefijo `terraformation/<env>/` de `ARTIFACT_BUCKET`.
