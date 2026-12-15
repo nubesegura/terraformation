@@ -9,7 +9,7 @@ Metadata:
       - Label: { default: States source }
         Parameters: [StateBucketName, StateBucketRegion, ManageBucketNotifications, DisableNotificationsOnDelete]
       - Label: { default: General }
-        Parameters: [AppName, Environment, LogRetentionDays, LogLevel, EnableXRay]
+        Parameters: [AppName, Environment, LogRetentionDays, LogLevel, EnableXRay, PermissionsBoundaryArn]
       - Label: { default: DynamoDB }
         Parameters: [TableBillingMode, TableReadCapacity, TableWriteCapacity, IndexReadCapacity, IndexWriteCapacity, PointInTimeRecovery]
       - Label: { default: Locks and synchronization }
@@ -115,6 +115,11 @@ Parameters:
     Type: String
     Default: INACTIVE
     AllowedValues: [ACTIVE, INACTIVE]
+  PermissionsBoundaryArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(arn:aws[a-z-]*:iam::[0-9]{12}:policy/[A-Za-z0-9+=,.@_/-]+)?$"
+    Description: ARN of the IAM permissions boundary policy set on every role the stack creates. Empty = no boundary.
 
 Rules:
   BucketRegionMatchesStack:
@@ -169,6 +174,7 @@ Resources:
         DisableNotificationsOnDelete: !Ref DisableNotificationsOnDelete
         IngestReservedConcurrency: !Ref IngestReservedConcurrency
         MaxStateBytes: !Ref MaxStateBytes
+        PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
 
   Api:
     Type: AWS::CloudFormation::Stack
@@ -193,6 +199,7 @@ Resources:
         BedrockModelId: !Ref BedrockModelId
         CognitoDeletionProtection: !Ref CognitoDeletionProtection
         MaxStateBytes: !Ref MaxStateBytes
+        PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
 
 Outputs:
   WebUrl: { Value: !Sub "https://${Web.Outputs.DomainName}" }

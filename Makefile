@@ -15,12 +15,26 @@ REGION          ?= us-east-1
 STATE_BUCKET    ?=
 # Artifacts bucket: if not given, it is derived from the naming standard
 # bckt-<region>-<context>-artifacts-<account>-<env-type> and created if it does not exist.
+# If given, the bucket is externally owned: it is only used, never created or reconfigured.
 ARTIFACT_BUCKET ?=
 CONTEXT         ?= terraformation
 ENV_TYPE        := $(ENV)
 AWS_PROFILE_ARG := $(if $(PROFILE),--profile $(PROFILE),)
 STACK           ?= $(APP_NAME)-$(ENV)
 EXTRA_PARAMS    ?=
+# Key prefix inside the artifacts bucket (default: <app>/<env>/, e.g. terraformation/dev/).
+S3_PREFIX       ?= $(APP_NAME)/$(ENV)
+# ManageBucketNotifications: `true` (default, standalone use) lets the stack enable EventBridge on the states
+# bucket; use `false` when the bucket owner already enabled it (our accounts: the add-ons stack owns it).
+MANAGE_NOTIFICATIONS ?= true
+# Optional IAM permissions boundary: name of a policy that exists in the target account. The ARN is derived from
+# the caller account, so no account ID is stored in the repository. Empty = no boundary.
+BOUNDARY_POLICY_NAME ?=
+BOUNDARY_PARAM   = $(if $(BOUNDARY_POLICY_NAME),PermissionsBoundaryArn=arn:aws:iam::$(ACCOUNT_ID):policy/$(BOUNDARY_POLICY_NAME),)
+# Mandatory stack-level tags (CloudFormation propagates them to every taggable resource, nested stacks included).
+TEAM_OWNER      ?= nube-segura
+REPO_NAME       ?= terraformation
+TAGS             = 'project-name=$(APP_NAME)' 'repo-name=$(REPO_NAME)' 'app-name=$(APP_NAME)' 'team-owner=$(TEAM_OWNER)' 'env-type=$(ENV_TYPE)'
 AWS             := aws --region $(REGION) $(AWS_PROFILE_ARG)
 ACCOUNT_ID       = $(shell $(AWS) sts get-caller-identity --query Account --output text)
 ARTIFACT_BUCKET_NAME = $(or $(ARTIFACT_BUCKET),bckt-$(subst -,,$(REGION))-$(CONTEXT)-artifacts-$(ACCOUNT_ID)-$(ENV_TYPE))
@@ -103,26 +117,30 @@ ensure-artifact-bucket: require-deploy-vars ## Create the artifacts bucket (name
 	bash scripts/ensure-artifact-bucket.sh $(ARTIFACT_BUCKET_NAME) $(REGION) $(ENV_TYPE) $(AWS_PROFILE_ARG)
 
 .PHONY: package
-package: ensure-artifact-bucket build-backend ## Package and upload the code/nested templates to the artifacts bucket
+package: $(if $(ARTIFACT_BUCKET),require-deploy-vars,ensure-artifact-bucket) build-backend ## Package and upload the code/nested templates to the artifacts bucket
 	$(SAM) package --template-file infra/template.yaml \
-	  --s3-bucket $(ARTIFACT_BUCKET_NAME) --s3-prefix $(STACK) \
+	  --s3-bucket $(ARTIFACT_BUCKET_NAME) --s3-prefix $(S3_PREFIX) \
 	  --output-template-file infra/packaged-$(ENV).yaml --region $(REGION) $(AWS_PROFILE_ARG)
 
 .PHONY: deploy
-deploy: package ## Create/update the stack (ManageBucketNotifications=true enables EventBridge on the bucket)
+deploy: package ## Create/update the stack (MANAGE_NOTIFICATIONS=true enables EventBridge on the bucket; BOUNDARY_POLICY_NAME sets the IAM boundary)
 	$(SAM) deploy --template-file infra/packaged-$(ENV).yaml --stack-name $(STACK) \
-	  --s3-bucket $(ARTIFACT_BUCKET_NAME) --s3-prefix $(STACK) --region $(REGION) $(AWS_PROFILE_ARG) \
+	  --s3-bucket $(ARTIFACT_BUCKET_NAME) --s3-prefix $(S3_PREFIX) --region $(REGION) $(AWS_PROFILE_ARG) \
 	  --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND --no-fail-on-empty-changeset --no-confirm-changeset \
 	  --parameter-overrides AppName=$(APP_NAME) Environment=$(ENV) StateBucketName=$(STATE_BUCKET) \
-	    StateBucketRegion=$(REGION) $(EXTRA_PARAMS)
+	    StateBucketRegion=$(REGION) \
+	    ManageBucketNotifications=$(MANAGE_NOTIFICATIONS) $(BOUNDARY_PARAM) $(EXTRA_PARAMS) \
+	  --tags $(TAGS)
 
 .PHONY: changeset
 changeset: package ## Only create a change set for review (applies no changes)
 	$(SAM) deploy --template-file infra/packaged-$(ENV).yaml --stack-name $(STACK) \
-	  --s3-bucket $(ARTIFACT_BUCKET_NAME) --s3-prefix $(STACK) --region $(REGION) $(AWS_PROFILE_ARG) \
+	  --s3-bucket $(ARTIFACT_BUCKET_NAME) --s3-prefix $(S3_PREFIX) --region $(REGION) $(AWS_PROFILE_ARG) \
 	  --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND --no-execute-changeset --no-confirm-changeset \
 	  --parameter-overrides AppName=$(APP_NAME) Environment=$(ENV) StateBucketName=$(STATE_BUCKET) \
-	    StateBucketRegion=$(REGION) $(EXTRA_PARAMS)
+	    StateBucketRegion=$(REGION) \
+	    ManageBucketNotifications=$(MANAGE_NOTIFICATIONS) $(BOUNDARY_PARAM) $(EXTRA_PARAMS) \
+	  --tags $(TAGS)
 
 define stack_output
 $$($(AWS) cloudformation describe-stacks --stack-name $(STACK) --query "Stacks[0].Outputs[?OutputKey=='$(1)'].OutputValue" --output text)

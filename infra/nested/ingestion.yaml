@@ -20,8 +20,10 @@ Parameters:
   DisableNotificationsOnDelete: { Type: String, AllowedValues: ["true", "false"] }
   IngestReservedConcurrency: { Type: Number }
   MaxStateBytes: { Type: Number }
+  PermissionsBoundaryArn: { Type: String, Default: "", Description: IAM permissions boundary policy ARN for every role (empty = none) }
 
 Conditions:
+  HasBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   XRayOn: !Equals [!Ref EnableXRay, "true"]
   ManageNotifications: !Equals [!Ref ManageBucketNotifications, "true"]
   ReserveConcurrency: !Not [!Equals [!Ref IngestReservedConcurrency, 0]]
@@ -114,6 +116,7 @@ Resources:
   IngestRole:
     Type: AWS::IAM::Role
     Properties:
+      PermissionsBoundary: !If [HasBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -153,6 +156,7 @@ Resources:
   LockRole:
     Type: AWS::IAM::Role
     Properties:
+      PermissionsBoundary: !If [HasBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -192,6 +196,7 @@ Resources:
   BackfillRole:
     Type: AWS::IAM::Role
     Properties:
+      PermissionsBoundary: !If [HasBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -234,6 +239,7 @@ Resources:
   ReconcileRole:
     Type: AWS::IAM::Role
     Properties:
+      PermissionsBoundary: !If [HasBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -277,6 +283,7 @@ Resources:
     Type: AWS::IAM::Role
     Condition: ManageNotifications
     Properties:
+      PermissionsBoundary: !If [HasBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -485,6 +492,7 @@ Resources:
   SchedulerRole:
     Type: AWS::IAM::Role
     Properties:
+      PermissionsBoundary: !If [HasBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
