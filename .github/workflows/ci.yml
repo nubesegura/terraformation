@@ -1,7 +1,7 @@
 name: CI
 
-# A single run per push: on `develop` and `main` the CI is run by `deploy.yml` (workflow_call) before
-# deploying. This workflow only runs on its own for pull requests.
+# Runs on pull requests to `develop` and `main`, and is reused by `deploy.yml` (workflow_call) before a manual
+# deployment. There is no push trigger.
 on:
   workflow_call:
   pull_request:

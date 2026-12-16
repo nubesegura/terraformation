@@ -215,6 +215,7 @@ make check
 export STATE_BUCKET=<bucket-de-states>
 # ARTIFACT_BUCKET es opcional: si se omite, se deriva del estándar de nombres
 # (bckt-<region>-terraformation-artifacts-<cuenta>-<env>) y `make deploy` lo crea si no existe.
+# Si lo indicas, el bucket es externo: solo se usa, nunca se crea ni se reconfigura.
 export REGION=<region-del-bucket>
 export ENV=dev
 
@@ -225,6 +226,9 @@ make changeset ENV=$ENV REGION=$REGION STATE_BUCKET=$STATE_BUCKET
 make deploy ENV=$ENV REGION=$REGION STATE_BUCKET=$STATE_BUCKET
 #   Con parámetros extra, por ejemplo:
 #   make deploy ... EXTRA_PARAMS="LockAlertMinutes=45 EnablePlansApi=true EnableXRay=true"
+#   Cuentas compartidas (el dueño del bucket ya habilitó EventBridge, se exige una política boundary de IAM):
+#   make deploy ... MANAGE_NOTIFICATIONS=false BOUNDARY_POLICY_NAME=<nombre-politica-boundary> ARTIFACT_BUCKET=<bucket>
+#   (el ARN del boundary se deriva de la cuenta; los tags del stack los pone el Makefile: TEAM_OWNER, REPO_NAME)
 
 # 4) Crear tu usuario de Cognito (no hay auto-registro; recibirás una contraseña temporal por email)
 make create-user ENV=$ENV REGION=$REGION EMAIL=tu@correo.com
@@ -345,6 +349,7 @@ Los principales (lista completa en [`infra/template.yaml`](../infra/template.yam
 | `EnableXRay` | `false` | Trazado X-Ray |
 | `ThrottlingRateLimit/BurstLimit` | `20/40` | Throttling del API |
 | `ExtraWebOrigin` | vacío | Origen extra (CORS/Cognito) para desarrollo local |
+| `WebAclArn` | vacío | ARN de un Web ACL WAFv2 compartido existente (alcance CLOUDFRONT, `us-east-1`, `arn:aws:wafv2:us-east-1:<account-id>:global/webacl/<name>/<id>`) asociado a CloudFront. Vacío = sin WAF. El stack nunca crea un Web ACL. En prod se pasa con la variable de entorno `EXTRA_PARAMS` (`EXTRA_PARAMS=WebAclArn=<arn>`); el ARN se lee de SSM `/addons/org/waf/web-acl-arn` en `us-east-1` |
 | `EnablePlansApi` | `false` | Habilita `POST /api/plans` |
 | `EnableBedrockSummary` / `BedrockModelId` | `false` / Claude Haiku | Resumen con IA (requiere acceso al modelo en Bedrock) |
 
@@ -406,7 +411,7 @@ scripts/                      build_lambda · enable-eventbridge · lifecycle_tf
 El flujo de ramas (`main` = prod, `develop` = dev, `feature/*`), los *environments* de GitHub
 (`dev`, `prod`) con sus variables y secrets, y los comandos `gh` para crearlos están en
 [`docs/GITFLOW.md`](GITFLOW.md). Workflows: `.github/workflows/ci.yml` (backend, plantillas, frontend)
-y `deploy.yml` (OIDC → AWS; `develop` → `dev`, `main` → `prod`).
+y `deploy.yml` (OIDC → AWS; solo despliegue manual, con el environment `dev` o `prod` como entrada).
 
 > **Nota**: los *environments* de GitHub, las variables/secrets y las reglas de protección de ramas son ajustes del repositorio que debe crear un administrador; los comandos exactos están en [`GITFLOW.md`](GITFLOW.md).
 

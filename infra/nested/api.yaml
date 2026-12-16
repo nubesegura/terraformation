@@ -21,8 +21,10 @@ Parameters:
   BedrockModelId: { Type: String }
   CognitoDeletionProtection: { Type: String, AllowedValues: [ACTIVE, INACTIVE] }
   MaxStateBytes: { Type: Number }
+  PermissionsBoundaryArn: { Type: String, Default: "", Description: IAM permissions boundary policy ARN for every role (empty = none) }
 
 Conditions:
+  HasBoundary: !Not [!Equals [!Ref PermissionsBoundaryArn, ""]]
   XRayOn: !Equals [!Ref EnableXRay, "true"]
   PlansOn: !Equals [!Ref EnablePlansApi, "true"]
   BedrockOn: !Equals [!Ref EnableBedrockSummary, "true"]
@@ -201,6 +203,7 @@ Resources:
   ApiRole:
     Type: AWS::IAM::Role
     Properties:
+      PermissionsBoundary: !If [HasBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -297,6 +300,7 @@ Resources:
     Type: AWS::IAM::Role
     Condition: PlansOn
     Properties:
+      PermissionsBoundary: !If [HasBoundary, !Ref PermissionsBoundaryArn, !Ref AWS::NoValue]
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:

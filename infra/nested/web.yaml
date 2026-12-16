@@ -4,6 +4,10 @@ Description: Terraformation - private S3 bucket + CloudFront with Origin Access 
 Parameters:
   AppName: { Type: String }
   Environment: { Type: String }
+  WebAclArn: { Type: String, Default: "" }
+
+Conditions:
+  HasWebAcl: !Not [!Equals [!Ref WebAclArn, ""]]
 
 Resources:
   SiteBucket:
@@ -89,6 +93,7 @@ Resources:
     Properties:
       DistributionConfig:
         Enabled: true
+        WebACLId: !If [HasWebAcl, !Ref WebAclArn, !Ref "AWS::NoValue"]
         Comment: !Sub "${AppName} ${Environment}"
         DefaultRootObject: index.html
         HttpVersion: http2and3
@@ -117,7 +122,7 @@ Resources:
           - id: CKV_AWS_174
             comment: The default *.cloudfront.net certificate is used (no custom domain)
           - id: CKV_AWS_68
-            comment: WAF out of scope due to cost; data access requires a Cognito JWT
+            comment: WAF is attached only when WebAclArn is set (prod uses the shared account Web ACL); data access requires a Cognito JWT
           - id: CKV_AWS_310
             comment: Single origin, no failover
           - id: CKV2_AWS_32

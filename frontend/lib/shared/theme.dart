@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 // Minimalist palette derived from the logo: mostly neutral surfaces, navy/blue as the only
 // brand accent, and red reserved for errors, removals and active locks.

@@ -9,13 +9,13 @@ Metadata:
       - Label: { default: States source }
         Parameters: [StateBucketName, StateBucketRegion, ManageBucketNotifications, DisableNotificationsOnDelete]
       - Label: { default: General }
-        Parameters: [AppName, Environment, LogRetentionDays, LogLevel, EnableXRay]
+        Parameters: [AppName, Environment, LogRetentionDays, LogLevel, EnableXRay, PermissionsBoundaryArn]
       - Label: { default: DynamoDB }
         Parameters: [TableBillingMode, TableReadCapacity, TableWriteCapacity, IndexReadCapacity, IndexWriteCapacity, PointInTimeRecovery]
       - Label: { default: Locks and synchronization }
         Parameters: [LockAlertMinutes, ReconcileSchedule, ReconcileEnabled, IngestReservedConcurrency, MaxStateBytes, DlqRetentionSeconds, AlarmTopicArn]
       - Label: { default: API and frontend }
-        Parameters: [ThrottlingRateLimit, ThrottlingBurstLimit, ExtraWebOrigin, EnablePlansApi, EnableBedrockSummary, BedrockModelId, CognitoDeletionProtection]
+        Parameters: [ThrottlingRateLimit, ThrottlingBurstLimit, ExtraWebOrigin, WebAclArn, EnablePlansApi, EnableBedrockSummary, BedrockModelId, CognitoDeletionProtection]
 
 Parameters:
   AppName:
@@ -115,6 +115,17 @@ Parameters:
     Type: String
     Default: INACTIVE
     AllowedValues: [ACTIVE, INACTIVE]
+  PermissionsBoundaryArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(arn:aws[a-z-]*:iam::[0-9]{12}:policy/[A-Za-z0-9+=,.@_/-]+)?$"
+    Description: ARN of the IAM permissions boundary policy set on every role the stack creates. Empty = no boundary.
+
+  WebAclArn:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(arn:aws:wafv2:us-east-1:[0-9]{12}:global/webacl/[A-Za-z0-9._-]+/[A-Za-z0-9-]+)?$"
+    Description: ARN of an existing shared WAFv2 Web ACL (CLOUDFRONT scope, us-east-1) to attach to the CloudFront distribution. Empty = no Web ACL. The stack never creates one.
 
 Rules:
   BucketRegionMatchesStack:
@@ -146,6 +157,7 @@ Resources:
       Parameters:
         AppName: !Ref AppName
         Environment: !Ref Environment
+        WebAclArn: !Ref WebAclArn
 
   Ingestion:
     Type: AWS::CloudFormation::Stack
@@ -169,6 +181,7 @@ Resources:
         DisableNotificationsOnDelete: !Ref DisableNotificationsOnDelete
         IngestReservedConcurrency: !Ref IngestReservedConcurrency
         MaxStateBytes: !Ref MaxStateBytes
+        PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
 
   Api:
     Type: AWS::CloudFormation::Stack
@@ -193,6 +206,7 @@ Resources:
         BedrockModelId: !Ref BedrockModelId
         CognitoDeletionProtection: !Ref CognitoDeletionProtection
         MaxStateBytes: !Ref MaxStateBytes
+        PermissionsBoundaryArn: !Ref PermissionsBoundaryArn
 
 Outputs:
   WebUrl: { Value: !Sub "https://${Web.Outputs.DomainName}" }
