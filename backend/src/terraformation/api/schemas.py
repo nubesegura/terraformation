@@ -300,9 +300,20 @@ class UnmappedOut(BaseModel):
     detail: str = ""
 
 
+class AwsLinkedOut(BaseModel):
+    address: str
+    tf_type: str
+    module: str = "root"
+    cfn_type: str | None = None
+    target_state_path: str
+    target_identity: str
+    target_name: str
+
+
 class AwsCoverage(BaseModel):
     managed_total: int
     mapped: int
+    linked: int = Field(default=0, description="Resources whose parent lives in another state")
     unmapped: int
     percent: float
     aws_resources: int
@@ -313,9 +324,23 @@ class AwsResources(BaseModel):
     map: AwsMapStatus
     coverage: AwsCoverage
     resources: list[AwsResourceOut]
+    linked: list[AwsLinkedOut] = Field(default_factory=list)
     unmapped: list[UnmappedOut]
     helpers: list[AwsComponent]
     data: list[AwsComponent]
+
+
+class SkippedState(BaseModel):
+    path: str
+    reason: str = Field(description="time_budget | unreadable | read_error")
+
+
+class ProjectGraph(Graph):
+    states_total: int = Field(description="Current states of the project and workspace")
+    states_included: int
+    states_skipped: list[SkippedState] = Field(default_factory=list)
+    truncated: bool = Field(default=False, description="The graph was cut to the node limit")
+    nodes_total: int = Field(default=0, description="Nodes before the cut")
 
 
 class MapTypeUsage(BaseModel):

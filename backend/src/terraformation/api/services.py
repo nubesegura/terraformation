@@ -4,20 +4,33 @@ from __future__ import annotations
 
 import base64
 import json
+import threading
+import time
 from collections import OrderedDict
+from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TypeVar
 
+from aws_lambda_powertools import Logger
 from boto3.dynamodb.conditions import Key
 from fastapi import HTTPException
 
 from terraformation.api.schemas import LockOut
 from terraformation.config import Settings
-from terraformation.keys import StateRef
+from terraformation.keys import DEFAULT_PATH, StateRef
 from terraformation.models import ParsedState
 from terraformation.parser import StateParseError, parse_state
 from terraformation.s3io import S3Reader
 from terraformation.store import Store, plain
+
+logger = Logger(service="api")
+
+T = TypeVar("T")
+
+MAX_WORKERS = 8
+TIME_BUDGET_S = 20.0  # below the 29 s API limit; covers listing, reading and building
+BUILD_RESERVE_S = 3.0  # kept free for building the response after the reads
 
 
 def encode_cursor(key: dict[str, Any] | None) -> str | None:
@@ -118,14 +131,113 @@ class Services:
         if ck in self._cache:
             self._cache.move_to_end(ck)
             return self._cache[ck]
-        try:
-            parsed = parse_state(self.s3.get(item["key"], item["version_id"]))
-        except StateParseError as exc:
-            raise HTTPException(422, str(exc)) from exc
+        parsed = self.read_state(item)
         self._cache[ck] = parsed
         while len(self._cache) > 4:
             self._cache.popitem(last=False)
         return parsed
+
+    def read_state(self, item: dict[str, Any]) -> ParsedState:
+        """Downloads and parses a version without touching the shared cache."""
+        if item.get("kind") != "state" or item.get("parse_error"):
+            raise HTTPException(422, "the version does not contain a readable state")
+        try:
+            return parse_state(self.s3.get(item["key"], item["version_id"]))
+        except StateParseError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    def project_states(self, project: str, workspace: str) -> list[dict[str, Any]]:
+        """Summaries of the current (not deleted) states of a project and workspace, newest first."""
+        return [
+            s
+            for s in self.summaries()
+            if s.get("project") == project and s.get("workspace") == workspace and not s.get("deleted")
+        ]
+
+    def fetch_parallel(
+        self, paths: list[str], fn: Callable[[Store, str], T], deadline: float | None = None
+    ) -> tuple[dict[str, T], dict[str, str]]:
+        """Runs ``fn(store, path)`` per state path until ``deadline`` (monotonic); failures are skipped.
+
+        Each worker thread gets its own store (boto3 resources are not thread-safe).
+        """
+        if deadline is None:
+            deadline = time.monotonic() + TIME_BUDGET_S - BUILD_RESERVE_S
+        pool = ThreadPoolExecutor(max_workers=MAX_WORKERS)
+        local = threading.local()
+
+        def run(path: str) -> T:
+            if not hasattr(local, "store"):
+                local.store = self.store.clone()
+            return fn(local.store, path)
+
+        futures = {pool.submit(run, p): p for p in paths}
+        done, pending = wait(futures, timeout=max(0.0, deadline - time.monotonic()))
+        pool.shutdown(wait=False, cancel_futures=True)
+        ok: dict[str, T] = {}
+        skipped: dict[str, str] = {futures[f]: "time_budget" for f in pending}
+        for path in paths:
+            fut = next((f for f in done if futures[f] == path), None)
+            if fut is None:
+                continue
+            try:
+                ok[path] = fut.result()
+            except HTTPException:
+                skipped[path] = "unreadable"
+            except Exception as exc:
+                logger.warning("state_read_failed", state_path=path, error=type(exc).__name__)
+                skipped[path] = "read_error"
+        return ok, skipped
+
+    def other_states_resources(
+        self, ref: StateRef, max_states: int, deadline: float | None = None
+    ) -> tuple[dict[str, list[dict[str, Any]]], int]:
+        """Resource items of the other current states of the project (newest first, up to the cap)."""
+        started = time.monotonic()
+        candidates = [
+            s.get("path", DEFAULT_PATH)
+            for s in self.project_states(ref.project, ref.workspace)
+            if s.get("path", DEFAULT_PATH) != ref.path
+        ]
+        ok, skipped = self.fetch_parallel(
+            candidates[:max_states],
+            lambda store, p: plain(store.list_resources(StateRef(ref.project, ref.workspace, p))),
+            deadline,
+        )
+        self._log_cross_state("aws_resources", ref, len(ok), len(skipped), started)
+        return ok, len(candidates)
+
+    def project_graph_states(
+        self, ref: StateRef, max_states: int, deadline: float | None = None
+    ) -> tuple[list[tuple[str, ParsedState]], int, dict[str, str]]:
+        """Parses the current states of a project from S3, outside the shared cache."""
+        started = time.monotonic()
+        summaries = {s.get("path", DEFAULT_PATH): s for s in self.project_states(ref.project, ref.workspace)}
+        paths = list(summaries)
+
+        def read(store: Store, path: str) -> ParsedState:
+            s = summaries[path]
+            item = store.get_version(
+                StateRef(ref.project, ref.workspace, path), s["last_modified"], s["current_version_id"]
+            )
+            if item is None:
+                raise HTTPException(404, "current version not found")
+            return self.read_state(plain(item))
+
+        ok, skipped = self.fetch_parallel(paths[:max_states], read, deadline)
+        self._log_cross_state("project_graph", ref, len(ok), len(skipped), started)
+        return [(p, ok[p]) for p in paths if p in ok], len(paths), skipped
+
+    @staticmethod
+    def _log_cross_state(kind: str, ref: StateRef, checked: int, skipped: int, started: float) -> None:
+        logger.info(
+            "cross_state_read",
+            kind=kind,
+            project=ref.project,
+            states_checked=checked,
+            states_skipped=skipped,
+            duration_ms=int((time.monotonic() - started) * 1000),
+        )
 
     def summaries(self) -> list[dict[str, Any]]:
         """All summaries, newest first (GSI1)."""

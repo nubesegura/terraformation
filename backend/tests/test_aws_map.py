@@ -272,3 +272,116 @@ def test_provider_short_names():
     assert R.provider_short("provider.aws") == "aws"
     assert R.provider_short('provider["registry.terraform.io/hashicorp/aws"].use1') == "aws"
     assert R.provider_short("") == ""
+
+
+# ---- new types, Lambda references, cross-state links -------------------------------------
+def test_new_types_resolve_with_the_packaged_map():
+    m = load_map(DEFAULT_PATH, today=date(2026, 12, 22))
+    items = [
+        item("a.dom", "aws_api_gateway_domain_name", {"domain_name": "api.example.test"}),
+        item("a.bpm", "aws_api_gateway_base_path_mapping", {"domain_name": "api.example.test"}),
+        item("a.api", "aws_api_gateway_rest_api", {"id": "abc123", "name": "x"}),
+        item("a.ms", "aws_api_gateway_method_settings", {"rest_api_id": "abc123"}),
+        item("a.arc", "aws_cloudwatch_event_archive", {"name": "arch1"}),
+        item("a.bus", "aws_cloudwatch_event_bus", {"id": "bus1", "name": "bus1"}),
+        item("a.pol", "aws_cloudwatch_event_bus_policy", {"event_bus_name": "bus1"}),
+        item("a.nochild", "aws_api_gateway_method_settings", {"rest_api_id": MASK}),
+    ]
+    res = R.resolve(items, m)
+    cfn = {c.tf_type: c.cfn_type for g in res.groups for c in g.primaries + g.components}
+    assert cfn == {
+        "aws_api_gateway_domain_name": "AWS::ApiGateway::DomainName",
+        "aws_api_gateway_base_path_mapping": "AWS::ApiGateway::BasePathMapping",
+        "aws_api_gateway_rest_api": "AWS::ApiGateway::RestApi",
+        "aws_api_gateway_method_settings": "AWS::ApiGateway::Stage",
+        "aws_cloudwatch_event_archive": "AWS::Events::Archive",
+        "aws_cloudwatch_event_bus": "AWS::Events::EventBus",
+        "aws_cloudwatch_event_bus_policy": "AWS::Events::EventBusPolicy",
+    }
+    assert [(u.address, u.reason) for u in res.unmapped] == [("a.nochild", R.MISSING_PARENT_REF)]
+
+
+ACCT, ARN = "123456789012", "arn:aws:lambda:us-east-2:123456789012:function:fn"
+
+
+def test_lambda_reference_forms():
+    n = R.normalize_lambda_ref
+    assert n("fn") == ("fn", None, None)
+    assert n("fn:live") == ("fn", None, None)
+    assert n(f"{ACCT}:function:fn:3") == ("fn", ACCT, None)
+    assert n(f"{ARN}:live") == ("fn", ACCT, "us-east-2")
+    assert n("fn:a:b") is None
+    assert n("function:fn") is None
+    assert n(f"arn:aws:s3:::{ACCT}") is None
+    assert n("") is None
+
+
+LAMBDA_MAP = {
+    **BASE,
+    "entries": {
+        "aws_lambda_function": {
+            "role": "primary",
+            "cfn_type": "AWS::Lambda::Function",
+            "identity": ["arn"],
+            "name": ["function_name"],
+            "status": "verified",
+        },
+        "aws_lambda_permission": {
+            "role": "child",
+            "cfn_type": "AWS::Lambda::Permission",
+            "match": "lambda_ref",
+            "parent": {"type": "aws_lambda_function", "child_attr": "function_name", "parent_attr": ["arn"]},
+            "status": "verified",
+        },
+    },
+}
+
+
+def fn(address, region="us-east-2", acct=ACCT):
+    arn = f"arn:aws:lambda:{region}:{acct}:function:fn"
+    return item(address, "aws_lambda_function", {"function_name": "fn", "arn": arn})
+
+
+def perm(ref):
+    return item("p.perm", "aws_lambda_permission", {"function_name": ref})
+
+
+def test_lambda_ref_matches_qualified_arn_and_checks_account_and_region(tmp_path):
+    m = rmap(tmp_path, LAMBDA_MAP)
+    assert not R.resolve([fn("f.a"), perm(f"{ARN}:live")], m).unmapped
+    wrong = R.resolve([fn("f.a"), perm(f"arn:aws:lambda:us-west-2:{ACCT}:function:fn:live")], m)
+    assert [u.reason for u in wrong.unmapped] == [R.ORPHAN_CHILD]
+    ambiguous = R.resolve([fn("f.a"), fn("f.b", region="us-west-2"), perm("fn:live")], m)
+    assert [u.reason for u in ambiguous.unmapped] == [R.AMBIGUOUS_PARENT]
+
+
+def test_unknown_match_flag_is_an_invalid_entry(tmp_path):
+    entry = {**LAMBDA_MAP["entries"]["aws_lambda_permission"], "match": "similar"}
+    m = rmap(tmp_path, {**LAMBDA_MAP, "entries": {**LAMBDA_MAP["entries"], "aws_lambda_permission": entry}})
+    assert "aws_lambda_permission" in m.invalid
+    entry = {**entry, "match": ["lambda_ref"]}
+    m = rmap(tmp_path, {**LAMBDA_MAP, "entries": {**LAMBDA_MAP["entries"], "aws_lambda_permission": entry}})
+    assert "aws_lambda_permission" in m.invalid
+
+
+def test_cross_state_link_ambiguity_and_not_found(tmp_path):
+    m = rmap(tmp_path, LAMBDA_MAP)
+    mine = [perm("fn")]
+    other = {"svc/functions": [fn("f.a")]}
+    res = R.resolve(mine, m, other)
+    assert [(k.target_state_path, k.target_identity, k.target_name) for k in res.linked] == [
+        ("svc/functions", ARN, "fn")
+    ]
+    assert res.coverage()["linked"] == 1 and res.coverage()["percent"] == 100.0
+    twice = R.resolve(mine, m, {**other, "svc/other": [fn("f.b")]})
+    assert [(u.reason, u.detail) for u in twice.unmapped] == [
+        (R.AMBIGUOUS_PARENT, "the parent (aws_lambda_function) matches resources in 2 other states")
+    ]
+    none = R.resolve(mine, m, {"svc/empty": []}, states_total=3)
+    assert none.unmapped[0].detail.endswith("not found in this state nor in checked 1 of 3 states")
+    assert none.coverage()["managed_total"] == 1 and not none.linked
+
+
+def test_linked_child_creates_no_group_in_this_state(tmp_path):
+    res = R.resolve([perm("fn")], rmap(tmp_path, LAMBDA_MAP), {"svc/functions": [fn("f.a")]})
+    assert res.coverage()["aws_resources"] == 0 and not res.groups

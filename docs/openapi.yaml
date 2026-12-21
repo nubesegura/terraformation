@@ -126,6 +126,11 @@ components:
         aws_resources:
           title: Aws Resources
           type: integer
+        linked:
+          default: 0
+          description: Resources whose parent lives in another state
+          title: Linked
+          type: integer
         managed_total:
           title: Managed Total
           type: integer
@@ -151,6 +156,40 @@ components:
       - aws_resources
       - unmapped_by_reason
       title: AwsCoverage
+      type: object
+    AwsLinkedOut:
+      properties:
+        address:
+          title: Address
+          type: string
+        cfn_type:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Cfn Type
+        module:
+          default: root
+          title: Module
+          type: string
+        target_identity:
+          title: Target Identity
+          type: string
+        target_name:
+          title: Target Name
+          type: string
+        target_state_path:
+          title: Target State Path
+          type: string
+        tf_type:
+          title: Tf Type
+          type: string
+      required:
+      - address
+      - tf_type
+      - target_state_path
+      - target_identity
+      - target_name
+      title: AwsLinkedOut
       type: object
     AwsMapCoverage:
       properties:
@@ -276,6 +315,11 @@ components:
           items:
             $ref: '#/components/schemas/AwsComponent'
           title: Helpers
+          type: array
+        linked:
+          items:
+            $ref: '#/components/schemas/AwsLinkedOut'
+          title: Linked
           type: array
         map:
           $ref: '#/components/schemas/AwsMapStatus'
@@ -510,6 +554,14 @@ components:
       type: object
     GraphEdge:
       properties:
+        kind:
+          default: declared
+          enum:
+          - declared
+          - inferred
+          - cross_state
+          title: Kind
+          type: string
         source:
           title: Source
           type: string
@@ -523,6 +575,11 @@ components:
       type: object
     GraphNode:
       properties:
+        context:
+          default: false
+          description: Context data source (caller identity, region...)
+          title: Context
+          type: boolean
         id:
           title: Id
           type: string
@@ -548,6 +605,11 @@ components:
         provider:
           default: ''
           title: Provider
+          type: string
+        state_path:
+          default: ''
+          description: State the node belongs to (project graph only)
+          title: State Path
           type: string
         type:
           default: ''
@@ -1035,6 +1097,50 @@ components:
       - created_at
       title: PlanSummary
       type: object
+    ProjectGraph:
+      properties:
+        edges:
+          items:
+            $ref: '#/components/schemas/GraphEdge'
+          title: Edges
+          type: array
+        module_edges:
+          items:
+            $ref: '#/components/schemas/ModuleEdge'
+          title: Module Edges
+          type: array
+        nodes:
+          items:
+            $ref: '#/components/schemas/GraphNode'
+          title: Nodes
+          type: array
+        nodes_total:
+          default: 0
+          description: Nodes before the cut
+          title: Nodes Total
+          type: integer
+        states_included:
+          title: States Included
+          type: integer
+        states_skipped:
+          items:
+            $ref: '#/components/schemas/SkippedState'
+          title: States Skipped
+          type: array
+        states_total:
+          description: Current states of the project and workspace
+          title: States Total
+          type: integer
+        truncated:
+          default: false
+          description: The graph was cut to the node limit
+          title: Truncated
+          type: boolean
+      required:
+      - states_total
+      - states_included
+      title: ProjectGraph
+      type: object
     ProjectList:
       properties:
         cursor:
@@ -1265,6 +1371,20 @@ components:
       required:
       - items
       title: SearchResult
+      type: object
+    SkippedState:
+      properties:
+        path:
+          title: Path
+          type: string
+        reason:
+          description: time_budget | unreadable | read_error
+          title: Reason
+          type: string
+      required:
+      - path
+      - reason
+      title: SkippedState
       type: object
     StateDetail:
       properties:
@@ -1912,8 +2032,11 @@ paths:
       - projects
   /api/projects/{project}/aws-resources:
     get:
-      description: Groups Terraform resources into AWS resources; what the map does not recognize goes
+      description: 'Groups Terraform resources into AWS resources; what the map does not recognize goes
         in `unmapped`.
+
+
+        Children whose parent is missing are searched in the other current states of the project.'
       operationId: aws_resources_api_projects__project__aws_resources_get
       parameters:
       - in: path
@@ -1940,6 +2063,17 @@ paths:
           description: Path of the state inside the project (includes the file, e.g. `network/prod.tfstate`)
           title: Path
           type: string
+      - description: Other states searched for parents
+        in: query
+        name: max_states
+        required: false
+        schema:
+          default: 20
+          description: Other states searched for parents
+          maximum: 50
+          minimum: 1
+          title: Max States
+          type: integer
       responses:
         '200':
           content:
@@ -2153,6 +2287,51 @@ paths:
       summary: Historial de locks
       tags:
       - locks
+  /api/projects/{project}/project-graph:
+    get:
+      description: Nodes of every current state (ids prefixed with the state path) and edges across states.
+      operationId: project_graph_api_projects__project__project_graph_get
+      parameters:
+      - in: path
+        name: project
+        required: true
+        schema:
+          title: Project
+          type: string
+      - description: Workspace de Terraform
+        in: query
+        name: workspace
+        required: false
+        schema:
+          default: default
+          description: Workspace de Terraform
+          title: Workspace
+          type: string
+      - in: query
+        name: max_states
+        required: false
+        schema:
+          default: 20
+          maximum: 50
+          minimum: 1
+          title: Max States
+          type: integer
+      responses:
+        '200':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProjectGraph'
+          description: Successful Response
+        '422':
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+          description: Validation Error
+      summary: Joined graph of the current states of a project
+      tags:
+      - states
   /api/projects/{project}/timeline:
     get:
       description: Versions with change counts and lock/unlock marks, newest first.

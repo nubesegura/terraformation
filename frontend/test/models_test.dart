@@ -149,4 +149,37 @@ void main() {
     expect(formatDuration(3700), '1 h 1 min');
     expect(formatDuration(null), '—');
   });
+
+  test('graph and AWS models read the optional cross-state fields and default when absent', () {
+    final g = ProjectGraph.fromJson({
+      'nodes': [
+        {'id': 'a::x.y', 'kind': 'data', 'context': true, 'state_path': 'a'},
+      ],
+      'edges': [
+        {'source': 'a', 'target': 'b', 'kind': 'cross_state'},
+      ],
+      'states_total': 3,
+      'states_included': 2,
+      'states_skipped': [
+        {'path': 'c', 'reason': 'unreadable'},
+      ],
+    });
+    expect(g.graph.nodes.single.context, isTrue);
+    expect(g.graph.edges.single.kind, 'cross_state');
+    expect(g.statesSkipped.single.path, 'c');
+    expect(GraphEdge.fromJson({'source': 'a', 'target': 'b'}).kind, 'declared');
+    expect(AwsCoverage.fromJson({'unmapped_by_reason': {}}).linked, 0);
+  });
+
+  test('moduleGraph keys modules by state and keeps the cross_state kind', () {
+    final (nodes, edges) = moduleGraph(const DependencyGraph(
+      nodes: [
+        GraphNode(id: 'a::x.y', kind: 'resource', statePath: 'a'),
+        GraphNode(id: 'b::x.z', kind: 'resource', statePath: 'b'),
+      ],
+      edges: [GraphEdge(source: 'a::x.y', target: 'b::x.z', kind: 'cross_state')],
+      moduleEdges: [],
+    ));
+    expect([nodes.length, edges.single.kind], [2, 'cross_state']);
+  });
 }

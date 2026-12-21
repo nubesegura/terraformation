@@ -120,11 +120,14 @@ class GraphNode(BaseModel):
     module: str = "root"
     provider: str = ""
     instances: int = 1
+    context: bool = Field(default=False, description="Context data source (caller identity, region...)")
+    state_path: str = Field(default="", description="State the node belongs to (project graph only)")
 
 
 class GraphEdge(BaseModel):
     source: str
     target: str
+    kind: Literal["declared", "inferred", "cross_state"] = "declared"
 
 
 class ModuleEdge(BaseModel):

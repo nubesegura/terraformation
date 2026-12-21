@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
+import boto3
 from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
@@ -92,6 +93,11 @@ def build_update(
 class Store:
     def __init__(self, table: Table) -> None:
         self.table = table
+
+    def clone(self) -> Store:
+        """A store on its own boto3 resource: resources are not thread-safe, so each worker takes one."""
+        region = self.table.meta.client.meta.region_name
+        return Store(boto3.session.Session().resource("dynamodb", region_name=region).Table(self.table.name))
 
     # ---- helpers -------------------------------------------------------------------------
     def _query_all(self, **kwargs: Any) -> list[dict[str, Any]]:
@@ -210,6 +216,9 @@ class Store:
         )
         items.sort(key=lambda i: i["sort"])
         return items
+
+    def get_version(self, ref: StateRef, last_modified: str, version_id: str) -> dict[str, Any] | None:
+        return self.table.get_item(Key={"PK": ref.pk, "SK": ver_sk(last_modified, version_id)}).get("Item")
 
     def version_exists(self, ref: StateRef, last_modified: str, version_id: str) -> bool:
         r = self.table.get_item(

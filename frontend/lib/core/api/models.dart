@@ -793,6 +793,8 @@ class GraphNode {
     this.module = 'root',
     this.provider = '',
     this.instances = 1,
+    this.context = false,
+    this.statePath = '',
   });
   final String id;
 
@@ -803,6 +805,12 @@ class GraphNode {
   final String module;
   final String provider;
   final int instances;
+
+  /// Context data source (caller identity, region...), hidden by default.
+  final bool context;
+
+  /// State the node belongs to (project graph only).
+  final String statePath;
   factory GraphNode.fromJson(Json j) => GraphNode(
         id: _s(j, 'id'),
         kind: _s(j, 'kind', 'resource'),
@@ -811,15 +819,21 @@ class GraphNode {
         module: _s(j, 'module', 'root'),
         provider: _s(j, 'provider'),
         instances: _i(j, 'instances', 1),
+        context: _b(j, 'context'),
+        statePath: _s(j, 'state_path'),
       );
 }
 
 // openapi: GraphEdge
 class GraphEdge {
-  const GraphEdge({required this.source, required this.target});
+  const GraphEdge({required this.source, required this.target, this.kind = 'declared'});
   final String source;
   final String target;
-  factory GraphEdge.fromJson(Json j) => GraphEdge(source: _s(j, 'source'), target: _s(j, 'target'));
+
+  /// declared | inferred | cross_state
+  final String kind;
+  factory GraphEdge.fromJson(Json j) =>
+      GraphEdge(source: _s(j, 'source'), target: _s(j, 'target'), kind: _s(j, 'kind', 'declared'));
 }
 
 // openapi: ModuleEdge
@@ -842,6 +856,42 @@ class DependencyGraph {
         nodes: _l(j, 'nodes', GraphNode.fromJson),
         edges: _l(j, 'edges', GraphEdge.fromJson),
         moduleEdges: _l(j, 'module_edges', ModuleEdge.fromJson),
+      );
+}
+
+// openapi: SkippedState
+class SkippedState {
+  const SkippedState({required this.path, required this.reason});
+  final String path;
+
+  /// time_budget | unreadable | read_error
+  final String reason;
+  factory SkippedState.fromJson(Json j) => SkippedState(path: _s(j, 'path'), reason: _s(j, 'reason'));
+}
+
+// openapi: ProjectGraph
+class ProjectGraph {
+  const ProjectGraph({
+    required this.graph,
+    required this.statesTotal,
+    required this.statesIncluded,
+    this.statesSkipped = const [],
+    this.truncated = false,
+    this.nodesTotal = 0,
+  });
+  final DependencyGraph graph;
+  final bool truncated;
+  final int nodesTotal;
+  final int statesTotal;
+  final int statesIncluded;
+  final List<SkippedState> statesSkipped;
+  factory ProjectGraph.fromJson(Json j) => ProjectGraph(
+        graph: DependencyGraph.fromJson(j),
+        statesTotal: _i(j, 'states_total'),
+        statesIncluded: _i(j, 'states_included'),
+        statesSkipped: _l(j, 'states_skipped', SkippedState.fromJson),
+        truncated: _b(j, 'truncated'),
+        nodesTotal: _i(j, 'nodes_total'),
       );
 }
 
@@ -950,9 +1000,11 @@ class AwsCoverage {
     required this.percent,
     required this.awsResources,
     required this.unmappedByReason,
+    this.linked = 0,
   });
   final int managedTotal;
   final int mapped;
+  final int linked;
   final int unmapped;
   final double percent;
   final int awsResources;
@@ -961,10 +1013,40 @@ class AwsCoverage {
   factory AwsCoverage.fromJson(Json j) => AwsCoverage(
         managedTotal: _i(j, 'managed_total'),
         mapped: _i(j, 'mapped'),
+        linked: _i(j, 'linked'),
         unmapped: _i(j, 'unmapped'),
         percent: ((j['percent'] as num?) ?? 0).toDouble(),
         awsResources: _i(j, 'aws_resources'),
         unmappedByReason: _mi(j, 'unmapped_by_reason'),
+      );
+}
+
+// openapi: AwsLinkedOut
+class AwsLinked {
+  const AwsLinked({
+    required this.address,
+    required this.tfType,
+    required this.targetStatePath,
+    required this.targetIdentity,
+    required this.targetName,
+    this.module = 'root',
+    this.cfnType,
+  });
+  final String address;
+  final String tfType;
+  final String module;
+  final String? cfnType;
+  final String targetStatePath;
+  final String targetIdentity;
+  final String targetName;
+  factory AwsLinked.fromJson(Json j) => AwsLinked(
+        address: _s(j, 'address'),
+        tfType: _s(j, 'tf_type'),
+        module: _s(j, 'module', 'root'),
+        cfnType: _sn(j, 'cfn_type'),
+        targetStatePath: _s(j, 'target_state_path'),
+        targetIdentity: _s(j, 'target_identity'),
+        targetName: _s(j, 'target_name'),
       );
 }
 
@@ -977,8 +1059,10 @@ class AwsResources {
     required this.unmapped,
     required this.helpers,
     required this.data,
+    this.linked = const [],
   });
   final AwsMapStatus map;
+  final List<AwsLinked> linked;
   final AwsCoverage coverage;
   final List<AwsResource> resources;
   final List<UnmappedResource> unmapped;
@@ -989,6 +1073,7 @@ class AwsResources {
         map: AwsMapStatus.fromJson(j['map'] as Json),
         coverage: AwsCoverage.fromJson(j['coverage'] as Json),
         resources: _l(j, 'resources', AwsResource.fromJson),
+        linked: _l(j, 'linked', AwsLinked.fromJson),
         unmapped: _l(j, 'unmapped', UnmappedResource.fromJson),
         helpers: _l(j, 'helpers', AwsComponent.fromJson),
         data: _l(j, 'data', AwsComponent.fromJson),

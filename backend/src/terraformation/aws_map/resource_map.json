@@ -1,6 +1,6 @@
 {
  "schema_version": 1,
- "reviewed_at": "2026-10-03",
+ "reviewed_at": "2026-12-21",
  "stale_after_days": 180,
  "_doc": "Curated Terraform -> AWS resources map (CloudFormation types). See docs/AWS_MAP.md. Anything not listed here is shown as 'Unmapped'; nothing is ever guessed.",
  "entries": {
@@ -51,6 +51,18 @@
    "status": "provisional",
    "cfn_type": "AWS::ApiGateway::Authorizer"
   },
+  "aws_api_gateway_base_path_mapping": {
+   "role": "child",
+   "cfn_type": "AWS::ApiGateway::BasePathMapping",
+   "parent": {
+    "type": "aws_api_gateway_domain_name",
+    "child_attr": "domain_name",
+    "parent_attr": [
+     "domain_name"
+    ]
+   },
+   "status": "provisional"
+  },
   "aws_api_gateway_deployment": {
    "role": "child",
    "parent": {
@@ -62,6 +74,18 @@
    },
    "status": "verified",
    "cfn_type": "AWS::ApiGateway::Deployment"
+  },
+  "aws_api_gateway_domain_name": {
+   "role": "primary",
+   "cfn_type": "AWS::ApiGateway::DomainName",
+   "identity": [
+    "domain_name",
+    "id"
+   ],
+   "name": [
+    "domain_name"
+   ],
+   "status": "provisional"
   },
   "aws_api_gateway_gateway_response": {
    "role": "child",
@@ -111,6 +135,18 @@
   },
   "aws_api_gateway_method_response": {
    "role": "child",
+   "parent": {
+    "type": "aws_api_gateway_rest_api",
+    "child_attr": "rest_api_id",
+    "parent_attr": [
+     "id"
+    ]
+   },
+   "status": "provisional"
+  },
+  "aws_api_gateway_method_settings": {
+   "role": "child",
+   "cfn_type": "AWS::ApiGateway::Stage",
    "parent": {
     "type": "aws_api_gateway_rest_api",
     "child_attr": "rest_api_id",
@@ -447,6 +483,18 @@
    ],
    "status": "provisional"
   },
+  "aws_cloudwatch_event_archive": {
+   "role": "primary",
+   "cfn_type": "AWS::Events::Archive",
+   "identity": [
+    "arn",
+    "name"
+   ],
+   "name": [
+    "name"
+   ],
+   "status": "provisional"
+  },
   "aws_cloudwatch_event_bus": {
    "role": "primary",
    "cfn_type": "AWS::Events::EventBus",
@@ -457,6 +505,18 @@
    "name": [
     "name"
    ],
+   "status": "provisional"
+  },
+  "aws_cloudwatch_event_bus_policy": {
+   "role": "child",
+   "cfn_type": "AWS::Events::EventBusPolicy",
+   "parent": {
+    "type": "aws_cloudwatch_event_bus",
+    "child_attr": "event_bus_name",
+    "parent_attr": [
+     "name"
+    ]
+   },
    "status": "provisional"
   },
   "aws_cloudwatch_event_rule": {
@@ -1052,7 +1112,8 @@
     ]
    },
    "status": "verified",
-   "cfn_type": "AWS::Lambda::Alias"
+   "cfn_type": "AWS::Lambda::Alias",
+   "match": "lambda_ref"
   },
   "aws_lambda_event_source_mapping": {
    "role": "child",
@@ -1065,7 +1126,8 @@
     ]
    },
    "status": "provisional",
-   "cfn_type": "AWS::Lambda::EventSourceMapping"
+   "cfn_type": "AWS::Lambda::EventSourceMapping",
+   "match": "lambda_ref"
   },
   "aws_lambda_function": {
    "role": "primary",
@@ -1090,7 +1152,8 @@
     ]
    },
    "status": "provisional",
-   "cfn_type": "AWS::Lambda::EventInvokeConfig"
+   "cfn_type": "AWS::Lambda::EventInvokeConfig",
+   "match": "lambda_ref"
   },
   "aws_lambda_function_url": {
    "role": "child",
@@ -1103,7 +1166,8 @@
     ]
    },
    "status": "provisional",
-   "cfn_type": "AWS::Lambda::Url"
+   "cfn_type": "AWS::Lambda::Url",
+   "match": "lambda_ref"
   },
   "aws_lambda_layer_version": {
    "role": "primary",
@@ -1128,7 +1192,8 @@
     ]
    },
    "status": "verified",
-   "cfn_type": "AWS::Lambda::Permission"
+   "cfn_type": "AWS::Lambda::Permission",
+   "match": "lambda_ref"
   },
   "aws_lambda_provisioned_concurrency_config": {
    "role": "child",
@@ -1140,7 +1205,8 @@
      "arn"
     ]
    },
-   "status": "provisional"
+   "status": "provisional",
+   "match": "lambda_ref"
   },
   "aws_launch_template": {
    "role": "primary",

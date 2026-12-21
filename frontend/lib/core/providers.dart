@@ -41,6 +41,36 @@ final graphProvider = FutureProvider.autoDispose.family<DependencyGraph, (StateR
   (ref, k) => ref.watch(apiClientProvider).graph(k.$1, k.$2),
 );
 
+final projectGraphProvider = FutureProvider.autoDispose.family<ProjectGraph, StateRef>(
+  (ref, k) => ref.watch(apiClientProvider).projectGraph(k),
+);
+
+/// Graph tab choices kept while the user moves between tabs of the same project.
+class GraphOptions {
+  const GraphOptions({this.showContext = false, this.showInferred = true, this.wholeProject = false});
+  final bool showContext;
+  final bool showInferred;
+  final bool wholeProject;
+
+  GraphOptions copyWith({bool? showContext, bool? showInferred, bool? wholeProject}) => GraphOptions(
+        showContext: showContext ?? this.showContext,
+        showInferred: showInferred ?? this.showInferred,
+        wholeProject: wholeProject ?? this.wholeProject,
+      );
+}
+
+class GraphOptionsNotifier extends Notifier<GraphOptions> {
+  GraphOptionsNotifier(this.project);
+  final String project;
+  @override
+  GraphOptions build() => const GraphOptions();
+  void update(GraphOptions Function(GraphOptions) f) => state = f(state);
+}
+
+final graphOptionsProvider = NotifierProvider.family<GraphOptionsNotifier, GraphOptions, String>(
+  GraphOptionsNotifier.new,
+);
+
 final diffProvider = FutureProvider.autoDispose.family<StateDiff, (StateRef, String, String)>(
   (ref, k) => ref.watch(apiClientProvider).diff(k.$1, k.$2, k.$3),
 );
