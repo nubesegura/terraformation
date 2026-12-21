@@ -1,4 +1,6 @@
 import json
+import threading
+import time
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
@@ -12,6 +14,7 @@ from terraformation.api.services import Services
 from terraformation.ingest import ingest_version, process_state_event
 from terraformation.keys import StateRef
 from terraformation.locks import process_lock_event
+from terraformation.store import Store
 from tests.conftest import BUCKET, s3_event
 
 REF = StateRef("proj-a", "default")
@@ -364,3 +367,100 @@ def test_aws_map_coverage_lists_gaps_across_projects(client, monkeypatch, tmp_pa
         if not t["mapped"]
     }
     assert gaps["aws_vpc"] == "no_rule" and gaps["aws_iam_access_key"] == "orphan_child"
+
+
+# ---- cross-state links and the project graph ---------------------------------------------
+FN = "arn:aws:lambda:us-east-2:123456789012:function:fn"
+
+
+def _tfstate(type_, name, attrs):
+    provider = 'provider["registry.terraform.io/hashicorp/aws"]'
+    inst = {"attributes": attrs, "dependencies": []}
+    res = {"mode": "managed", "type": type_, "name": name, "provider": provider, "instances": [inst]}
+    return json.dumps({"version": 4, "serial": 1, "lineage": "l", "resources": [res]}).encode()
+
+
+@pytest.fixture
+def layered(aws, ctx, svc):
+    for n, (key, body) in enumerate(
+        (
+            (
+                "proj-l/edge/terraform.tfstate",
+                _tfstate("aws_lambda_permission", "p", {"function_name": FN + ":live"}),
+            ),
+            (
+                "proj-l/svc/terraform.tfstate",
+                _tfstate("aws_lambda_function", "fn", {"arn": FN, "function_name": "fn"}),
+            ),
+            ("proj-l/misc/terraform.tfstate", _tfstate("aws_sqs_queue", "q", {"id": "q1", "name": "q"})),
+        ),
+        start=1,
+    ):
+        vid = aws["s3"].put_object(Bucket=BUCKET, Key=key, Body=body)["VersionId"]
+        ref = StateRef("proj-l", "default", key.split("/", 1)[1])
+        ingest_version(ctx, ref, key, vid, f"2026-01-0{n}T00:00:00Z", len(body))
+
+
+def test_aws_resources_links_parent_in_another_state_within_the_bound(client, layered):
+    p = {"path": "edge/terraform.tfstate"}
+    r = client.get("/api/projects/proj-l/aws-resources", params=p).json()
+    assert [(k["target_state_path"], k["target_name"]) for k in r["linked"]] == [
+        ("svc/terraform.tfstate", "fn")
+    ]
+    assert r["coverage"]["linked"] == 1 and r["coverage"]["percent"] == 100.0
+    cut = client.get("/api/projects/proj-l/aws-resources", params={**p, "max_states": 1}).json()
+    assert cut["unmapped"][0]["detail"].endswith("checked 1 of 2 states")
+
+
+def test_project_graph_joins_states_and_skips_unreadable_ones(client, svc, layered, monkeypatch):
+    real = svc.s3.get
+    monkeypatch.setattr(
+        svc.s3, "get", lambda k, v: (_ for _ in ()).throw(OSError()) if "misc" in k else real(k, v)
+    )
+    g = client.get("/api/projects/proj-l/project-graph").json()
+    assert (g["states_total"], g["states_included"]) == (3, 2)
+    assert g["states_skipped"] == [{"path": "misc/terraform.tfstate", "reason": "read_error"}]
+    assert [e["kind"] for e in g["edges"]] == ["cross_state"]
+
+
+def test_project_graph_of_a_single_state_equals_the_state_view(client):
+    one = client.get("/api/projects/proj-a/project-graph").json()
+    assert one["nodes"] and [n["id"] for n in one["nodes"]] == [
+        n["id"] for n in client.get("/api/projects/proj-a/graph").json()["nodes"]
+    ]
+    assert client.get("/api/projects/nope/project-graph").status_code == 404
+
+
+def test_fetch_parallel_reports_states_that_miss_the_time_budget(svc):
+    release = threading.Event()
+    ok, skipped = svc.fetch_parallel(
+        ["a", "b"], lambda _, p: release.wait(5) if p == "b" else p, time.monotonic() + 1.0
+    )
+    release.set()
+    assert ok == {"a": "a"} and skipped == {"b": "time_budget"}
+
+
+@pytest.mark.parametrize("bad", [0, 51])
+def test_max_states_is_bounded_between_1_and_50(client, layered, bad):
+    for path in ("aws-resources", "project-graph"):
+        r = client.get(
+            f"/api/projects/proj-l/{path}", params={"path": "edge/terraform.tfstate", "max_states": bad}
+        )
+        assert r.status_code == 422
+
+
+def test_aws_resources_skip_unreadable_state_and_log_only_counts(client, svc, layered, monkeypatch):
+    logged = []
+    monkeypatch.setattr("terraformation.api.services.logger.info", lambda *a, **k: logged.append((a, k)))
+    real = Store.list_resources
+
+    def fake(self, ref):
+        if ref.path.startswith("svc/"):
+            raise OSError("boom")
+        return real(self, ref)
+
+    monkeypatch.setattr(Store, "list_resources", fake)
+    r = client.get("/api/projects/proj-l/aws-resources", params={"path": "edge/terraform.tfstate"})
+    assert r.status_code == 200 and r.json()["linked"] == []
+    (msg,), fields = logged[0]
+    assert msg == "cross_state_read" and fields["states_skipped"] == 1 and FN not in str(fields)

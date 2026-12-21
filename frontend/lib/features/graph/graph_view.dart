@@ -13,6 +13,9 @@ import '../../l10n/app_strings.dart';
 
 const int kMaxGraphNodes = 600;
 
+/// Node id without the state-path prefix the project graph adds (`path::id`).
+String shortId(String id) => id.contains('::') ? id.substring(id.indexOf('::') + 2) : id;
+
 class GraphTab extends ConsumerWidget {
   const GraphTab({super.key, required this.stateRef, required this.version});
   final StateRef stateRef;
@@ -20,46 +23,110 @@ class GraphTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final notifier = ref.read(graphOptionsProvider(stateRef.project).notifier);
+    final opts = ref.watch(graphOptionsProvider(stateRef.project));
     final key = (stateRef, version);
-    return AsyncView<DependencyGraph>(
-      value: ref.watch(graphProvider(key)),
-      onRetry: () => ref.invalidate(graphProvider(key)),
-      builder: (g) => DependencyGraphView(graph: g),
-    );
+    final Widget body = opts.wholeProject
+        ? AsyncView<ProjectGraph>(
+            value: ref.watch(projectGraphProvider(stateRef)),
+            onRetry: () => ref.invalidate(projectGraphProvider(stateRef)),
+            builder: (p) => DependencyGraphView(
+                key: const ValueKey('project'), graph: p.graph, project: p, options: opts, onOptionsChanged: (o) => notifier.update((_) => o)),
+          )
+        : AsyncView<DependencyGraph>(
+            value: ref.watch(graphProvider(key)),
+            onRetry: () => ref.invalidate(graphProvider(key)),
+            builder: (g) => DependencyGraphView(
+                key: const ValueKey('state'), graph: g, options: opts, onOptionsChanged: (o) => notifier.update((_) => o)),
+          );
+    return Column(children: [
+      Align(
+        alignment: Alignment.centerLeft,
+        child: Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: SegmentedButton<bool>(
+            segments: [
+              ButtonSegment(value: false, label: Text(context.s.graphScopeState), icon: const Icon(Icons.dns_outlined)),
+              ButtonSegment(value: true, label: Text(context.s.graphScopeProject), icon: const Icon(Icons.layers_outlined)),
+            ],
+            selected: {opts.wholeProject},
+            onSelectionChanged: (s) => notifier.update((o) => o.copyWith(wholeProject: s.first)),
+          ),
+        ),
+      ),
+      Expanded(child: body),
+    ]);
   }
 }
 
-/// Interactive graph (zoom/pan, selection, module and text filters).
+/// Interactive graph (zoom/pan, selection, module, state and text filters).
 class DependencyGraphView extends StatefulWidget {
-  const DependencyGraphView({super.key, required this.graph});
+  const DependencyGraphView({
+    super.key,
+    required this.graph,
+    this.project,
+    this.options = const GraphOptions(),
+    this.onOptionsChanged,
+  });
   final DependencyGraph graph;
+
+  /// Set when the graph is the joined view of several states.
+  final ProjectGraph? project;
+  final GraphOptions options;
+  final ValueChanged<GraphOptions>? onOptionsChanged;
 
   @override
   State<DependencyGraphView> createState() => _DependencyGraphViewState();
 }
 
 class _DependencyGraphViewState extends State<DependencyGraphView> {
+  late GraphOptions opts = widget.options;
   bool moduleMode = false;
+  bool groupByState = false;
   String? moduleFilter;
+  String? stateFilter;
   String query = '';
   String? selected;
   final _tc = TransformationController();
   GraphLayout? _layout;
   List<GraphNode> _nodes = const [];
   List<GraphEdge> _edges = const [];
+  bool _truncated = false;
   String? _key;
   String? _fitKey;
 
   List<String> get _modules =>
       (widget.graph.nodes.map((n) => n.module).toSet().toList()..sort());
+  List<String> get _states =>
+      (widget.graph.nodes.map((n) => n.statePath).where((p) => p.isNotEmpty).toSet().toList()..sort());
+  int get _contextCount => widget.graph.nodes.where((n) => n.context).length;
+  bool _drawn(String kind) => _edges.any((e) => e.kind == kind);
+  bool _hasEdges(String kind) => widget.graph.edges.any((e) => e.kind == kind);
+
+  void _setOpts(GraphOptions o) {
+    setState(() => opts = o);
+    widget.onOptionsChanged?.call(o);
+  }
 
   void _compute() {
     var nodes = widget.graph.nodes;
     var edges = widget.graph.edges;
+    if (!opts.showContext) nodes = nodes.where((n) => !n.context).toList();
+    if (!opts.showInferred) edges = edges.where((e) => e.kind != 'inferred').toList();
+    final visible = nodes.map((n) => n.id).toSet();
+    edges = edges.where((e) => visible.contains(e.source) && visible.contains(e.target)).toList();
     if (moduleMode) {
-      (nodes, edges) = moduleGraph(widget.graph);
-    } else if (moduleFilter != null) {
-      final keep = nodes.where((n) => n.module == moduleFilter).map((n) => n.id).toSet();
+      if (stateFilter != null) {
+        nodes = nodes.where((n) => n.statePath == stateFilter).toList();
+        final ids = nodes.map((n) => n.id).toSet();
+        edges = edges.where((e) => ids.contains(e.source) && ids.contains(e.target)).toList();
+      }
+      (nodes, edges) = moduleGraph(DependencyGraph(nodes: nodes, edges: edges, moduleEdges: widget.graph.moduleEdges));
+    } else if (moduleFilter != null || stateFilter != null) {
+      final keep = nodes
+          .where((n) => (moduleFilter == null || n.module == moduleFilter) && (stateFilter == null || n.statePath == stateFilter))
+          .map((n) => n.id)
+          .toSet();
       final withNeighbors = {
         ...keep,
         for (final e in edges)
@@ -68,17 +135,117 @@ class _DependencyGraphViewState extends State<DependencyGraphView> {
       nodes = nodes.where((n) => withNeighbors.contains(n.id)).toList();
       edges = edges.where((e) => withNeighbors.contains(e.source) && withNeighbors.contains(e.target)).toList();
     }
-    if (nodes.length > kMaxGraphNodes) {
+    _truncated = nodes.length > kMaxGraphNodes;
+    if (_truncated) {
       nodes = nodes.take(kMaxGraphNodes).toList();
       final ids = nodes.map((n) => n.id).toSet();
       edges = edges.where((e) => ids.contains(e.source) && ids.contains(e.target)).toList();
     }
     _nodes = nodes;
     _edges = edges;
-    _layout = layoutGraph(nodes, edges, iterations: nodes.length > 250 ? 70 : 120);
-    _key = '$moduleMode|$moduleFilter';
+    _layout = layoutGraph(nodes, edges,
+        iterations: nodes.length > 250 ? 70 : 120, groupOf: groupByState && !moduleMode ? (n) => n.statePath : null);
+    _key = '$moduleMode|$moduleFilter|$stateFilter|$groupByState|${opts.showContext}|${opts.showInferred}';
     selected = null;
     _fitKey = null;
+  }
+
+  Widget _toolbar(BuildContext context) {
+    final s = context.s;
+    final project = widget.project;
+    final hidden = opts.showContext ? 0 : _contextCount;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        SegmentedButton<bool>(
+          segments: [
+            ButtonSegment(value: false, label: Text(s.resources), icon: const Icon(Icons.hub_outlined)),
+            ButtonSegment(value: true, label: Text(s.modulesTitle), icon: const Icon(Icons.account_tree_outlined)),
+          ],
+          selected: {moduleMode},
+          onSelectionChanged: (v) => setState(() => moduleMode = v.first),
+        ),
+        if (!moduleMode)
+          DropdownButton<String?>(
+            value: moduleFilter,
+            hint: Text(s.allModules),
+            items: [
+              DropdownMenuItem(value: null, child: Text(s.allModules)),
+              for (final m in _modules) DropdownMenuItem(value: m, child: Text(m)),
+            ],
+            onChanged: (v) => setState(() => moduleFilter = v),
+          ),
+        if (project != null) ...[
+          DropdownButton<String?>(
+            value: stateFilter,
+            hint: Text(s.graphAllStates),
+            items: [
+              DropdownMenuItem(value: null, child: Text(s.graphAllStates)),
+              for (final p in _states) DropdownMenuItem(value: p, child: Text(p)),
+            ],
+            onChanged: (v) => setState(() => stateFilter = v),
+          ),
+          if (!moduleMode)
+            FilterChip(
+              label: Text(s.graphGroupByState),
+              selected: groupByState,
+              onSelected: (v) => setState(() => groupByState = v),
+            ),
+        ],
+        if (_contextCount > 0)
+          FilterChip(
+            label: Text(hidden > 0 ? '${s.graphContextToggle} (${s.graphContextHidden(hidden)})' : s.graphContextToggle),
+            selected: opts.showContext,
+            onSelected: (v) => _setOpts(opts.copyWith(showContext: v)),
+          ),
+        if (_hasEdges('inferred'))
+          FilterChip(
+            label: Text(s.graphInferredToggle),
+            selected: opts.showInferred,
+            onSelected: (v) => _setOpts(opts.copyWith(showInferred: v)),
+          ),
+        SizedBox(
+          width: 220,
+          child: TextField(
+            decoration: InputDecoration(
+                prefixIcon: const Icon(Icons.search), hintText: s.highlightHint, isDense: true, border: const OutlineInputBorder()),
+            onChanged: (v) => setState(() => query = v.toLowerCase()),
+          ),
+        ),
+        Text(s.graphCounts(_nodes.length, _edges.length), style: Theme.of(context).textTheme.bodySmall),
+        if (project != null) Tag(s.graphStatesShown(project.statesIncluded, project.statesTotal)),
+        if (project != null && project.truncated)
+          Tag(s.graphTruncatedOf(widget.graph.nodes.length, project.nodesTotal), color: Palette.modified),
+        if (_truncated && !moduleMode) Tag(s.graphTruncated(kMaxGraphNodes), color: Palette.modified),
+      ]),
+    );
+  }
+
+  Widget _skipped(BuildContext context) {
+    final skipped = widget.project?.statesSkipped ?? const <SkippedState>[];
+    if (skipped.isEmpty) return const SizedBox.shrink();
+    final s = context.s;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+        Text(s.graphSkippedTitle, style: Theme.of(context).textTheme.labelMedium),
+        for (final k in skipped) Tag('${k.path} · ${s.graphSkippedReason(k.reason)}', color: Palette.modified),
+      ]),
+    );
+  }
+
+  Widget _legend(BuildContext context, ColorScheme cs) {
+    final s = context.s;
+    Widget item(String kind, Color color, String label) => Row(mainAxisSize: MainAxisSize.min, children: [
+          CustomPaint(size: const Size(32, 10), painter: _EdgeSamplePainter(kind, color)),
+          const SizedBox(width: 4),
+          Text(label, style: const TextStyle(fontSize: 11)),
+        ]);
+    return Wrap(spacing: 14, children: [
+      item('declared', cs.outline, s.graphLegendDeclared),
+      if (_drawn('inferred')) item('inferred', cs.outline, s.graphLegendInferred),
+      if (_drawn('cross_state')) item('cross_state', cs.tertiary, s.graphLegendCrossState),
+    ]);
   }
 
   @override
@@ -86,10 +253,16 @@ class _DependencyGraphViewState extends State<DependencyGraphView> {
     if (widget.graph.nodes.isEmpty) {
       return Center(child: Text(context.s.graphNoResources));
     }
-    if (_layout == null || _key != '$moduleMode|$moduleFilter') _compute();
+    if (stateFilter != null && !_states.contains(stateFilter)) stateFilter = null;
+    if (_layout == null || _key != '$moduleMode|$moduleFilter|$stateFilter|$groupByState|${opts.showContext}|${opts.showInferred}') {
+      _compute();
+    }
     final layout = _layout!;
-    final moduleList = {for (final (i, m) in _modules.indexed) m: i};
-    Color colorOf(GraphNode n) => Palette.of(moduleList[moduleMode ? n.id : n.module] ?? 0);
+    final cs = Theme.of(context).colorScheme;
+    final groups = groupByState && !moduleMode ? _states : _modules;
+    final groupIndex = {for (final (i, m) in groups.indexed) m: i};
+    Color colorOf(GraphNode n) =>
+        Palette.of(groupIndex[moduleMode ? n.module : (groupByState ? n.statePath : n.module)] ?? 0);
 
     final adjacency = <String, Set<String>>{};
     for (final e in _edges) {
@@ -101,40 +274,22 @@ class _DependencyGraphViewState extends State<DependencyGraphView> {
     final usedBy = sel == null ? <String>[] : [for (final e in _edges) if (e.target == sel.id) e.source];
 
     return Column(children: [
-      Padding(
-        padding: const EdgeInsets.only(bottom: 8),
-        child: Wrap(spacing: 12, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          SegmentedButton<bool>(
-            segments: [
-              ButtonSegment(value: false, label: Text(context.s.resources), icon: const Icon(Icons.hub_outlined)),
-              ButtonSegment(value: true, label: Text(context.s.modulesTitle), icon: const Icon(Icons.account_tree_outlined)),
-            ],
-            selected: {moduleMode},
-            onSelectionChanged: (s) => setState(() => moduleMode = s.first),
+      _toolbar(context),
+      _skipped(context),
+      if (_nodes.isEmpty)
+        Expanded(
+          child: Center(
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(context.s.graphOnlyContext),
+              const SizedBox(height: 8),
+              FilledButton(
+                onPressed: () => _setOpts(opts.copyWith(showContext: true)),
+                child: Text(context.s.graphShowContext),
+              ),
+            ]),
           ),
-          if (!moduleMode)
-            DropdownButton<String?>(
-              value: moduleFilter,
-              hint: Text(context.s.allModules),
-              items: [
-                DropdownMenuItem(value: null, child: Text(context.s.allModules)),
-                for (final m in _modules) DropdownMenuItem(value: m, child: Text(m)),
-              ],
-              onChanged: (v) => setState(() => moduleFilter = v),
-            ),
-          SizedBox(
-            width: 220,
-            child: TextField(
-              decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.search), hintText: context.s.highlightHint, isDense: true, border: const OutlineInputBorder()),
-              onChanged: (v) => setState(() => query = v.toLowerCase()),
-            ),
-          ),
-          Text(context.s.graphCounts(_nodes.length, _edges.length), style: Theme.of(context).textTheme.bodySmall),
-          if (widget.graph.nodes.length > kMaxGraphNodes && !moduleMode)
-            Tag(context.s.graphTruncated(kMaxGraphNodes), color: Palette.modified),
-        ]),
-      ),
+        )
+      else
       Expanded(
         child: Card(
           clipBehavior: Clip.antiAlias,
@@ -185,7 +340,8 @@ class _DependencyGraphViewState extends State<DependencyGraphView> {
                           query: query,
                           labelAll: _nodes.length <= 60,
                           textColor: Theme.of(context).colorScheme.onSurface,
-                          edgeColor: Theme.of(context).colorScheme.outline,
+                          edgeColor: cs.outline,
+                          crossColor: cs.tertiary,
                         ),
                       ),
                     ),
@@ -202,10 +358,11 @@ class _DependencyGraphViewState extends State<DependencyGraphView> {
         ),
       ),
       const SizedBox(height: 6),
+      if (_drawn('inferred') || _drawn('cross_state')) _legend(context, cs),
       Wrap(spacing: 10, children: [
-        for (final m in _modules.take(8))
+        for (final m in groups.take(8))
           Row(mainAxisSize: MainAxisSize.min, children: [
-            Container(width: 10, height: 10, decoration: BoxDecoration(color: Palette.of(moduleList[m]!), shape: BoxShape.circle)),
+            Container(width: 10, height: 10, decoration: BoxDecoration(color: Palette.of(groupIndex[m]!), shape: BoxShape.circle)),
             const SizedBox(width: 4),
             Text(m, style: const TextStyle(fontSize: 11)),
           ]),
@@ -228,19 +385,20 @@ class _NodePanel extends StatelessWidget {
           const SizedBox(height: 12),
           Text('$title (${ids.length})', style: t.labelLarge),
           for (final id in ids.take(30))
-            InkWell(onTap: () => onSelect(id), child: Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Text(id, style: const TextStyle(fontSize: 11)))),
+            InkWell(onTap: () => onSelect(id), child: Padding(padding: const EdgeInsets.symmetric(vertical: 2), child: Text(id.replaceFirst('::', ' › '), style: const TextStyle(fontSize: 11)))),
         ]);
     return Container(
       decoration: BoxDecoration(border: Border(left: BorderSide(color: Theme.of(context).dividerColor))),
       padding: const EdgeInsets.all(12),
       child: SingleChildScrollView(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SelectableText(node.id, style: t.titleSmall),
+          SelectableText(shortId(node.id), style: t.titleSmall),
           const SizedBox(height: 6),
           Wrap(spacing: 6, children: [
             Tag(node.kind),
             if (node.type.isNotEmpty) Tag(node.type),
             Tag(node.module),
+            if (node.statePath.isNotEmpty) Tag(node.statePath, icon: Icons.account_tree_outlined),
             if (node.instances > 1) Tag(context.s.instancesTag(node.instances)),
           ]),
           list(context.s.dependsOnTitle, dependsOn),
@@ -263,6 +421,7 @@ class _GraphPainter extends CustomPainter {
     required this.labelAll,
     required this.textColor,
     required this.edgeColor,
+    required this.crossColor,
   });
 
   final List<GraphNode> nodes;
@@ -275,6 +434,7 @@ class _GraphPainter extends CustomPainter {
   final bool labelAll;
   final Color textColor;
   final Color edgeColor;
+  final Color crossColor;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -284,10 +444,11 @@ class _GraphPainter extends CustomPainter {
       final b = layout.positions[e.target];
       if (a == null || b == null) continue;
       final active = hasSel && (e.source == selected || e.target == selected);
+      final base = e.kind == 'cross_state' ? crossColor : edgeColor;
       final paint = Paint()
-        ..color = active ? textColor.withValues(alpha: 0.85) : edgeColor.withValues(alpha: hasSel ? 0.12 : 0.35)
+        ..color = active ? textColor.withValues(alpha: 0.85) : base.withValues(alpha: hasSel ? 0.12 : (e.kind == 'cross_state' ? 0.8 : 0.35))
         ..strokeWidth = active ? 1.8 : 1;
-      canvas.drawLine(a, b, paint);
+      drawEdgeLine(canvas, a, b, paint, e.kind);
       // arrow towards the target (the dependency)
       final dir = (b - a);
       final len = dir.distance;
@@ -308,7 +469,7 @@ class _GraphPainter extends CustomPainter {
     for (final n in nodes) {
       final o = layout.positions[n.id]!;
       final dim = (hasSel && n.id != selected && !neighbors.contains(n.id)) ||
-          (query.isNotEmpty && !n.id.toLowerCase().contains(query));
+          (query.isNotEmpty && !shortId(n.id).toLowerCase().contains(query));
       final r = math.min(14.0, 6.0 + math.sqrt(n.instances.toDouble()) * 2) + (n.kind == 'module' ? 3 : 0);
       final c = colorOf(n);
       final fill = Paint()..color = c.withValues(alpha: dim ? 0.18 : 0.95);
@@ -323,7 +484,7 @@ class _GraphPainter extends CustomPainter {
       }
       final showLabel = !dim && (labelAll || n.id == selected || neighbors.contains(n.id) || (query.isNotEmpty));
       if (showLabel) {
-        final label = n.kind == 'module' ? n.id : (n.type.isEmpty ? n.id : '${n.type}.${n.name}');
+        final label = n.kind == 'module' ? shortId(n.id) : (n.type.isEmpty ? shortId(n.id) : '${n.type}.${n.name}');
         final tp = TextPainter(
           text: TextSpan(text: label, style: TextStyle(fontSize: 10.5, color: textColor)),
           textDirection: TextDirection.ltr,
@@ -337,5 +498,36 @@ class _GraphPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_GraphPainter old) =>
-      old.selected != selected || old.query != query || old.nodes != nodes || old.layout != layout;
+      old.selected != selected || old.query != query || old.nodes != nodes || old.edges != edges || old.layout != layout;
+}
+
+/// Solid for declared edges, short dashes for inferred ones and long dashes for edges between states.
+void drawEdgeLine(Canvas canvas, Offset a, Offset b, Paint paint, String kind) {
+  final (on, off) = switch (kind) {
+    'inferred' => (4.0, 4.0),
+    'cross_state' => (10.0, 5.0),
+    _ => (0.0, 0.0),
+  };
+  final len = (b - a).distance;
+  if (on == 0 || len == 0) {
+    canvas.drawLine(a, b, paint);
+    return;
+  }
+  final u = (b - a) / len;
+  for (var d = 0.0; d < len; d += on + off) {
+    canvas.drawLine(a + u * d, a + u * math.min(d + on, len), paint);
+  }
+}
+
+class _EdgeSamplePainter extends CustomPainter {
+  _EdgeSamplePainter(this.kind, this.color);
+  final String kind;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) => drawEdgeLine(
+      canvas, Offset(0, size.height / 2), Offset(size.width, size.height / 2), Paint()..color = color..strokeWidth = 1.6, kind);
+
+  @override
+  bool shouldRepaint(_EdgeSamplePainter old) => old.kind != kind || old.color != color;
 }

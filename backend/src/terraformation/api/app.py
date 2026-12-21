@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import time
 import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict
 from datetime import timedelta
 from typing import Annotated, Any, Literal
 
@@ -18,6 +20,7 @@ from terraformation.api.schemas import (
     ActiveLocks,
     AwsComponent,
     AwsCoverage,
+    AwsLinkedOut,
     AwsMapCoverage,
     AwsMapStatus,
     AwsResourceOut,
@@ -36,10 +39,12 @@ from terraformation.api.schemas import (
     PlanPayload,
     PlanResource,
     PlanSummary,
+    ProjectGraph,
     ProjectList,
     ProjectOut,
     SearchHit,
     SearchResult,
+    SkippedState,
     StateDetail,
     StateInfoOut,
     Timeline,
@@ -48,11 +53,17 @@ from terraformation.api.schemas import (
     VersionList,
     VersionOut,
 )
-from terraformation.api.services import Services, decode_cursor, encode_cursor
+from terraformation.api.services import (
+    BUILD_RESERVE_S,
+    TIME_BUDGET_S,
+    Services,
+    decode_cursor,
+    encode_cursor,
+)
 from terraformation.aws_map.loader import ResourceMap, default_map
-from terraformation.aws_map.resolver import Component, Resolution, resolve
+from terraformation.aws_map.resolver import ORPHAN_CHILD, Component, Resolution, resolve
 from terraformation.diff import diff_states
-from terraformation.graph import build_graph
+from terraformation.graph import build_graph, build_project_graph, cap_nodes
 from terraformation.keys import DEFAULT_PATH, StateRef
 from terraformation.models import Graph, StateDiff, StateInfo
 from terraformation.parser import strip_instance_keys
@@ -72,6 +83,8 @@ def get_services() -> Services:
         raise RuntimeError("servicios no inicializados")
     return _services
 
+
+MAX_PROJECT_NODES = 600  # same limit as the web client
 
 Svc = Annotated[Services, Depends(get_services)]
 Workspace = Annotated[str, Query(description="Workspace de Terraform")]
@@ -336,6 +349,38 @@ def graph(
 
 
 @read.get(
+    "/projects/{project}/project-graph",
+    response_model=ProjectGraph,
+    tags=["states"],
+    summary="Joined graph of the current states of a project",
+)
+def project_graph(
+    project: str,
+    svc: Svc,
+    workspace: Workspace = "default",
+    max_states: Annotated[int, Query(ge=1, le=50)] = 20,
+) -> ProjectGraph:
+    """Nodes of every current state (ids prefixed with the state path) and edges across states."""
+    ref = _ref(project, workspace)
+    deadline = time.monotonic() + TIME_BUDGET_S
+    states, total, skipped = svc.project_graph_states(ref, max_states, deadline - BUILD_RESERVE_S)
+    if not states and not skipped:
+        raise HTTPException(404, f"project not found: {project} ({workspace})")
+    if time.monotonic() > deadline:
+        raise HTTPException(504, "the time budget ran out before the graph could be built")
+    full = build_project_graph(states, prefixed=len(states) + len(skipped) > 1)
+    g = cap_nodes(full, MAX_PROJECT_NODES) if len(full.nodes) > MAX_PROJECT_NODES else full
+    return ProjectGraph(
+        **g.model_dump(),
+        truncated=g is not full,
+        nodes_total=len(full.nodes),
+        states_total=total,
+        states_included=len(states),
+        states_skipped=[SkippedState(path=p, reason=r) for p, r in sorted(skipped.items())],
+    )
+
+
+@read.get(
     "/projects/{project}/locks", response_model=LockHistory, tags=["locks"], summary="Historial de locks"
 )
 def project_locks(
@@ -401,12 +446,24 @@ def _resolve_state(svc: Services, ref: StateRef) -> Resolution:
     summary="AWS resources of a state (Terraform → AWS map)",
 )
 def aws_resources(
-    project: str, svc: Svc, workspace: Workspace = "default", path: StatePath = DEFAULT_PATH
+    project: str,
+    svc: Svc,
+    workspace: Workspace = "default",
+    path: StatePath = DEFAULT_PATH,
+    max_states: Annotated[int, Query(ge=1, le=50, description="Other states searched for parents")] = 20,
 ) -> AwsResources:
-    """Groups Terraform resources into AWS resources; what the map does not recognize goes in `unmapped`."""
+    """Groups Terraform resources into AWS resources; what the map does not recognize goes in `unmapped`.
+
+    Children whose parent is missing are searched in the other current states of the project.
+    """
     ref = _ref(project, workspace, path)
     svc.summary(ref)  # 404 if missing
-    res = _resolve_state(svc, ref)
+    items = plain(svc.store.list_resources(ref))
+    res = resolve(items, default_map())
+    if any(u.reason == ORPHAN_CHILD for u in res.unmapped):
+        others, total = svc.other_states_resources(ref, max_states)
+        if total:
+            res = resolve(items, default_map(), others, total)
     rmap = default_map()
     return AwsResources(
         map=_map_status(rmap),
@@ -422,6 +479,7 @@ def aws_resources(
             )
             for g in res.groups
         ],
+        linked=[AwsLinkedOut(**asdict(k)) for k in res.linked],
         unmapped=[
             UnmappedOut(
                 address=u.address, tf_type=u.tf_type, module=u.module, reason=u.reason, detail=u.detail

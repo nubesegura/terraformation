@@ -106,6 +106,10 @@ class ApiClient {
         query: _q(r, {'version': version}),
       ));
 
+  Future<ProjectGraph> projectGraph(StateRef r, {int maxStates = 20}) async => ProjectGraph.fromJson(
+      await _send('GET', '/api/projects/${_p(r.project)}/project-graph',
+          query: {'workspace': r.workspace, 'max_states': '$maxStates'}));
+
   Future<LockHistory> projectLocks(StateRef r) async => LockHistory.fromJson(
       await _send('GET', '/api/projects/${_p(r.project)}/locks', query: _q(r)));
 

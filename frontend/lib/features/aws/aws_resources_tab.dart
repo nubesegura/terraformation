@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:go_router/go_router.dart';
+
 import '../../core/api/models.dart';
 import '../../core/providers.dart';
 import '../../core/state_ref.dart';
@@ -43,6 +45,7 @@ class _AwsResourcesTabState extends ConsumerState<AwsResourcesTab> {
           onChanged: (v) => setState(() => filter = v.trim().toLowerCase()),
         ),
         const SizedBox(height: 12),
+        if (data.linked.isNotEmpty) _LinkedSection(items: data.linked, stateRef: key),
         if (data.unmapped.isNotEmpty) _UnmappedSection(items: _filterUnmapped(data.unmapped)),
         ..._groups(data.resources),
         if (data.resources.isEmpty && data.unmapped.isEmpty)
@@ -150,6 +153,8 @@ class _Summary extends StatelessWidget {
         icon: Icons.account_tree_outlined,
         color: Palette.of(1),
       )),
+      if (c.linked > 0)
+        tile(StatCard(label: s.statLinked, value: '${c.linked}', icon: Icons.link, color: Palette.of(2))),
       tile(StatCard(
         label: s.statUnmapped,
         value: '${c.unmapped}',
@@ -189,6 +194,56 @@ class _AwsResourceTile extends StatelessWidget {
             subtitle: Text(c.cfnType != null && !r.primaries.contains(c) ? '${c.tfType} · ${c.cfnType}' : c.tfType),
           ),
       ],
+    );
+  }
+}
+
+/// Resources whose parent is managed in another state, grouped by that state.
+class _LinkedSection extends StatelessWidget {
+  const _LinkedSection({required this.items, required this.stateRef});
+  final List<AwsLinked> items;
+  final StateRef stateRef;
+
+  @override
+  Widget build(BuildContext context) {
+    final byState = <String, List<AwsLinked>>{};
+    for (final l in items) {
+      byState.putIfAbsent(l.targetStatePath, () => []).add(l);
+    }
+    final s = context.s;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: ExpansionTile(
+          initiallyExpanded: true,
+          shape: const Border(),
+          collapsedShape: const Border(),
+          leading: const Icon(Icons.link),
+          title: Text(s.linkedTitle, style: Theme.of(context).textTheme.titleSmall),
+          subtitle: Text(s.linkedSubtitle),
+          trailing: Tag('${items.length}'),
+          children: [
+            for (final e in byState.entries) ...[
+              ListTile(
+                dense: true,
+                title: Text(e.key, style: Theme.of(context).textTheme.labelLarge),
+                trailing: TextButton.icon(
+                  icon: const Icon(Icons.open_in_new, size: 16),
+                  label: Text(s.openState),
+                  onPressed: () => context.go(stateLocation((project: stateRef.project, workspace: stateRef.workspace, path: e.key))),
+                ),
+              ),
+              for (final l in e.value)
+                ListTile(
+                  dense: true,
+                  title: Text(l.address, style: const TextStyle(fontFamily: 'monospace', fontSize: 12.5)),
+                  subtitle: Text('${l.tfType} → ${l.targetName} · ${l.targetIdentity}'),
+                ),
+            ],
+          ],
+        ),
+      ),
     );
   }
 }

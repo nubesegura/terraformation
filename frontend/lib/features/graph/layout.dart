@@ -12,19 +12,21 @@ class GraphLayout {
 
 /// Deterministic force-directed layout (Fruchterman–Reingold).
 ///
-/// Nodes start grouped by module, so modules tend to
+/// Nodes start grouped by module (or by `groupOf`), so modules tend to
 /// show up as clusters.
 GraphLayout layoutGraph(
   List<GraphNode> nodes,
   List<GraphEdge> edges, {
   int iterations = 120,
   int seed = 7,
+  String Function(GraphNode)? groupOf,
 }) {
+  final group = groupOf ?? (GraphNode n) => n.module;
   final n = nodes.length;
   if (n == 0) return GraphLayout({}, const Size(400, 300));
   final side = math.max(300.0, math.sqrt(n) * 110);
   final rng = math.Random(seed);
-  final modules = nodes.map((e) => e.module).toSet().toList()..sort();
+  final modules = nodes.map(group).toSet().toList()..sort();
   final centers = <String, Offset>{
     for (var i = 0; i < modules.length; i++)
       modules[i]: Offset(
@@ -34,7 +36,7 @@ GraphLayout layoutGraph(
   };
   final index = {for (var i = 0; i < n; i++) nodes[i].id: i};
   final pos = List<Offset>.generate(n, (i) {
-    final c = centers[nodes[i].module]!;
+    final c = centers[group(nodes[i])]!;
     return c + Offset((rng.nextDouble() - 0.5) * side * 0.25, (rng.nextDouble() - 0.5) * side * 0.25);
   });
   final links = [
@@ -76,7 +78,7 @@ GraphLayout layoutGraph(
     }
     for (var i = 0; i < n; i++) {
       // Weak attraction towards the module center to keep the clusters.
-      final c = centers[nodes[i].module]!;
+      final c = centers[group(nodes[i])]!;
       disp[i] += (c - pos[i]) * 0.05;
       final len = math.max(disp[i].distance, 0.01);
       final step = math.min(len, temp);
@@ -102,7 +104,11 @@ GraphLayout layoutGraph(
 }
 
 /// Module graph: one node per module and aggregated edges.
+///
+/// In the project view (nodes carry a state path) modules are keyed by state and module, and the
+/// edges are aggregated from the node edges so cross-state links keep their kind.
 (List<GraphNode>, List<GraphEdge>) moduleGraph(DependencyGraph g) {
+  if (g.nodes.any((n) => n.statePath.isNotEmpty)) return _stateModuleGraph(g);
   final mods = <String>{};
   for (final n in g.nodes) {
     mods.add(n.kind == 'module' ? n.id : n.module);
@@ -122,4 +128,35 @@ GraphLayout layoutGraph(
   ];
   final edges = [for (final e in g.moduleEdges) GraphEdge(source: e.source, target: e.target)];
   return (nodes, edges);
+}
+
+(List<GraphNode>, List<GraphEdge>) _stateModuleGraph(DependencyGraph g) {
+  String keyOf(GraphNode n) => '${n.statePath}::${n.module}';
+  final byId = {for (final n in g.nodes) n.id: n};
+  final counts = <String, int>{};
+  final members = <String, GraphNode>{};
+  for (final n in g.nodes) {
+    counts[keyOf(n)] = (counts[keyOf(n)] ?? 0) + 1;
+    members.putIfAbsent(keyOf(n), () => n);
+  }
+  final nodes = [
+    for (final k in (counts.keys.toList()..sort()))
+      GraphNode(
+        id: k,
+        kind: 'module',
+        name: members[k]!.module,
+        module: members[k]!.module,
+        statePath: members[k]!.statePath,
+        instances: counts[k]!,
+      ),
+  ];
+  final kinds = <(String, String), String>{};
+  for (final e in g.edges) {
+    final a = byId[e.source], b = byId[e.target];
+    if (a == null || b == null || keyOf(a) == keyOf(b)) continue;
+    final pair = (keyOf(a), keyOf(b));
+    final prev = kinds[pair];
+    kinds[pair] = prev == 'cross_state' || e.kind == 'cross_state' ? 'cross_state' : (prev == 'declared' || e.kind == 'declared' ? 'declared' : 'inferred');
+  }
+  return (nodes, [for (final e in kinds.entries) GraphEdge(source: e.key.$1, target: e.key.$2, kind: e.value)]);
 }

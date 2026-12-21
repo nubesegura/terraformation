@@ -1,6 +1,7 @@
 from terraformation.diff import count_changes, diff_states
-from terraformation.graph import build_graph
-from terraformation.models import StateInfo
+from terraformation.graph import build_graph, build_project_graph
+from terraformation.masking import MASK
+from terraformation.models import Instance, ParsedState, StateInfo
 from terraformation.parser import parse_state
 
 
@@ -56,3 +57,81 @@ def test_graph(fixture_bytes):
     assert ("module.net.aws_subnet.s", "module.net.aws_vpc.v") in edges
     me = {(e.source, e.target): e.count for e in g.module_edges}
     assert me[("root", "module.net")] == 1
+
+
+# ---- inferred edges and context nodes ------------------------------------------------------
+def _inst(address, type_, attrs, deps=(), mode="managed"):
+    return Instance(
+        address=address,
+        base_address=address,
+        type=type_,
+        name=address.rsplit(".", 1)[-1],
+        mode=mode,
+        provider='provider["registry.terraform.io/hashicorp/aws"]',
+        attributes=attrs,
+        dependencies=list(deps),
+    )
+
+
+FN_ARN = "arn:aws:lambda:us-east-2:123456789012:function:fn"
+TOPIC_ARN = "arn:aws:sns:us-east-2:123456789012:t"
+
+
+def _state(*instances):
+    return ParsedState(instances=list(instances))
+
+
+def test_inferred_edges_follow_exact_arns_only():
+    state = _state(
+        _inst("aws_sns_topic.t", "aws_sns_topic", {"arn": TOPIC_ARN, "id": TOPIC_ARN, "name": "t"}),
+        _inst("aws_lambda_function.fn", "aws_lambda_function", {"arn": FN_ARN, "function_name": "fn"}),
+        _inst(
+            "aws_lambda_permission.p",
+            "aws_lambda_permission",
+            {"function_name": "fn", "source_arn": TOPIC_ARN},
+        ),
+        _inst("aws_cloudwatch_metric_alarm.a", "aws_cloudwatch_metric_alarm", {"alarm_actions.0": TOPIC_ARN}),
+        _inst(
+            "aws_sqs_queue.q", "aws_sqs_queue", {"name": "t", "tags.topic": MASK, "tags.n": "arn:aws:sns:x"}
+        ),
+    )
+    g = build_graph(state)
+    # the masked value, the own identity, the name-only and the truncated ARN draw nothing
+    assert [(e.source, e.target, e.kind) for e in g.edges] == [
+        ("aws_cloudwatch_metric_alarm.a", "aws_sns_topic.t", "inferred"),
+        ("aws_lambda_permission.p", "aws_sns_topic.t", "inferred"),
+    ]
+
+
+def test_declared_edge_wins_and_context_nodes_are_flagged():
+    state = _state(
+        _inst("aws_sns_topic.t", "aws_sns_topic", {"arn": TOPIC_ARN, "id": TOPIC_ARN}),
+        _inst(
+            "aws_cloudwatch_metric_alarm.a",
+            "aws_cloudwatch_metric_alarm",
+            {"x.0": TOPIC_ARN},
+            ["aws_sns_topic.t"],
+        ),
+        _inst("data.aws_region.current", "aws_region", {}, mode="data"),
+    )
+    g = build_graph(state)
+    assert [e.kind for e in g.edges] == ["declared"]
+    assert {n.id: n.context for n in g.nodes} == {
+        "aws_sns_topic.t": False,
+        "aws_cloudwatch_metric_alarm.a": False,
+        "data.aws_region.current": True,
+    }
+
+
+def test_project_graph_links_lambda_reference_across_states():
+    edge = _state(
+        _inst("aws_lambda_permission.p", "aws_lambda_permission", {"function_name": f"{FN_ARN}:live"})
+    )
+    svc = _state(
+        _inst("aws_lambda_function.fn", "aws_lambda_function", {"arn": FN_ARN, "function_name": "fn"})
+    )
+    g = build_project_graph([("edge", edge), ("svc", svc)])
+    assert [(e.source, e.target, e.kind) for e in g.edges] == [
+        ("edge::aws_lambda_permission.p", "svc::aws_lambda_function.fn", "cross_state")
+    ]
+    assert {n.state_path for n in g.nodes} == {"edge", "svc"}

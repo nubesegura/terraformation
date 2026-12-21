@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 SUPPORTED_SCHEMA_VERSION = 1
+MATCH_MODES = frozenset({"lambda_ref"})
 DEFAULT_PATH = Path(__file__).with_name("resource_map.json")
 CFN_TYPE_RE = re.compile(r"^[A-Za-z0-9]+::[A-Za-z0-9]+::[A-Za-z0-9]+$")
 DEFAULT_STALE_DAYS = 180
@@ -26,6 +27,7 @@ class ParentRule:
     type: str
     child_attr: str
     parent_attr: tuple[str, ...]
+    match: str | None = None  # None = exact value; "lambda_ref" = normalized Lambda reference
 
 
 @dataclass(frozen=True)
@@ -99,9 +101,11 @@ def _parse_entry(tf_type: str, raw: Any) -> MapEntry | str:
             return "parent.parent_attr must be a list of attributes"
         if p["type"] == tf_type:
             return "a resource cannot be a child of its own type"
-        return MapEntry(
-            tf_type, "child", status, cfn, (), names, ParentRule(p["type"], p["child_attr"], parent_attr)
-        )
+        match = raw.get("match")
+        if match is not None and not (isinstance(match, str) and match in MATCH_MODES):
+            return f"invalid match: {match!r}"
+        rule = ParentRule(p["type"], p["child_attr"], parent_attr, match)
+        return MapEntry(tf_type, "child", status, cfn, (), names, rule)
     return f"invalid role: {role!r}"
 
 
