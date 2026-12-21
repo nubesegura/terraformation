@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:terraformation_web/core/api/models.dart';
 import 'package:terraformation_web/core/providers.dart';
 import 'package:terraformation_web/features/aws/aws_resources_tab.dart';
+import 'package:terraformation_web/features/dashboard/dashboard_page.dart';
 import 'package:terraformation_web/features/graph/graph_view.dart';
 import 'package:terraformation_web/l10n/app_strings.dart';
 import 'package:terraformation_web/shared/widgets.dart';
@@ -171,5 +172,13 @@ void main() {
     current = aws(const []);
     await t.pumpAndSettle();
     expect(find.text('Linked to another state'), findsNothing);
+  });
+
+  testWidgets('BarList with long labels fits a 360 px phone', (t) async {
+    t.view.physicalSize = const Size(360, 640);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(wrap(BarList({'a_very_long_resource_type_name_that_is_cut': 3}, labelWidth: 320)));
+    expect(t.takeException(), isNull);
   });
 }
