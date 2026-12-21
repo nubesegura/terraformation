@@ -24,7 +24,7 @@ GraphLayout layoutGraph(
   final group = groupOf ?? (GraphNode n) => n.module;
   final n = nodes.length;
   if (n == 0) return GraphLayout({}, const Size(400, 300));
-  final side = math.max(300.0, math.sqrt(n) * 110);
+  final side = math.max(300.0, math.sqrt(n) * 190);
   final rng = math.Random(seed);
   final modules = nodes.map(group).toSet().toList()..sort();
   final centers = <String, Offset>{
@@ -37,15 +37,20 @@ GraphLayout layoutGraph(
   final index = {for (var i = 0; i < n; i++) nodes[i].id: i};
   final pos = List<Offset>.generate(n, (i) {
     final c = centers[group(nodes[i])]!;
-    return c + Offset((rng.nextDouble() - 0.5) * side * 0.25, (rng.nextDouble() - 0.5) * side * 0.25);
+    return c +
+        Offset(
+          (rng.nextDouble() - 0.5) * side * 0.25,
+          (rng.nextDouble() - 0.5) * side * 0.25,
+        );
   });
   final links = [
     for (final e in edges)
-      if (index.containsKey(e.source) && index.containsKey(e.target)) (index[e.source]!, index[e.target]!),
+      if (index.containsKey(e.source) && index.containsKey(e.target))
+        (index[e.source]!, index[e.target]!),
   ];
 
   final area = side * side;
-  final k = math.sqrt(area / n) * 0.8;
+  final k = math.sqrt(area / n) * 0.9;
   var temp = side / 8;
   final cool = temp / (iterations + 1);
   final disp = List<Offset>.filled(n, Offset.zero);
@@ -83,12 +88,19 @@ GraphLayout layoutGraph(
       final len = math.max(disp[i].distance, 0.01);
       final step = math.min(len, temp);
       pos[i] = pos[i] + disp[i] / len * step;
-      pos[i] = Offset(pos[i].dx.clamp(20.0, side - 20), pos[i].dy.clamp(20.0, side - 20));
+      pos[i] = Offset(
+        pos[i].dx.clamp(20.0, side - 20),
+        pos[i].dy.clamp(20.0, side - 20),
+      );
     }
     temp -= cool;
   }
+  _separateLabels(pos);
   // Crops to the bounding box (with a margin for labels) so the graph fills the scene.
-  var minX = pos.first.dx, maxX = pos.first.dx, minY = pos.first.dy, maxY = pos.first.dy;
+  var minX = pos.first.dx,
+      maxX = pos.first.dx,
+      minY = pos.first.dy,
+      maxY = pos.first.dy;
   for (final o in pos) {
     minX = math.min(minX, o.dx);
     maxX = math.max(maxX, o.dx);
@@ -97,10 +109,43 @@ GraphLayout layoutGraph(
   }
   const pad = 90.0;
   final shift = Offset(pad - minX, pad - minY);
-  return GraphLayout(
-    {for (var i = 0; i < n; i++) nodes[i].id: pos[i] + shift},
-    Size(maxX - minX + pad * 2, maxY - minY + pad * 2),
-  );
+  return GraphLayout({
+    for (var i = 0; i < n; i++) nodes[i].id: pos[i] + shift,
+  }, Size(maxX - minX + pad * 2, maxY - minY + pad * 2));
+}
+
+/// Pushes apart nodes whose labels (about [labelWidth] wide, [labelHeight] high) would overlap.
+void _separateLabels(
+  List<Offset> pos, {
+  double labelWidth = 150,
+  double labelHeight = 44,
+  int passes = 60,
+}) {
+  for (var pass = 0; pass < passes; pass++) {
+    var moved = false;
+    for (var i = 0; i < pos.length; i++) {
+      for (var j = i + 1; j < pos.length; j++) {
+        final dx = pos[i].dx - pos[j].dx;
+        final dy = pos[i].dy - pos[j].dy;
+        if (dx.abs() >= labelWidth || dy.abs() >= labelHeight) continue;
+        moved = true;
+        // Separate along the axis with the smaller penetration ratio; ties go downwards.
+        if ((labelWidth - dx.abs()) / labelWidth <
+            (labelHeight - dy.abs()) / labelHeight) {
+          final push = (labelWidth - dx.abs()) / 2 + 1;
+          final sign = dx >= 0 ? 1.0 : -1.0;
+          pos[i] += Offset(sign * push, 0);
+          pos[j] -= Offset(sign * push, 0);
+        } else {
+          final push = (labelHeight - dy.abs()) / 2 + 1;
+          final sign = dy >= 0 ? 1.0 : -1.0;
+          pos[i] += Offset(0, sign * push);
+          pos[j] -= Offset(0, sign * push);
+        }
+      }
+    }
+    if (!moved) break;
+  }
 }
 
 /// Module graph: one node per module and aggregated edges.
@@ -114,7 +159,9 @@ GraphLayout layoutGraph(
     mods.add(n.kind == 'module' ? n.id : n.module);
   }
   for (final e in g.moduleEdges) {
-    mods..add(e.source)..add(e.target);
+    mods
+      ..add(e.source)
+      ..add(e.target);
   }
   final nodes = [
     for (final m in (mods.toList()..sort()))
@@ -123,10 +170,15 @@ GraphLayout layoutGraph(
         kind: 'module',
         name: m,
         module: m,
-        instances: g.nodes.where((n) => n.module == m && n.kind != 'module').length,
+        instances: g.nodes
+            .where((n) => n.module == m && n.kind != 'module')
+            .length,
       ),
   ];
-  final edges = [for (final e in g.moduleEdges) GraphEdge(source: e.source, target: e.target)];
+  final edges = [
+    for (final e in g.moduleEdges)
+      GraphEdge(source: e.source, target: e.target),
+  ];
   return (nodes, edges);
 }
 
@@ -156,7 +208,17 @@ GraphLayout layoutGraph(
     if (a == null || b == null || keyOf(a) == keyOf(b)) continue;
     final pair = (keyOf(a), keyOf(b));
     final prev = kinds[pair];
-    kinds[pair] = prev == 'cross_state' || e.kind == 'cross_state' ? 'cross_state' : (prev == 'declared' || e.kind == 'declared' ? 'declared' : 'inferred');
+    kinds[pair] = prev == 'cross_state' || e.kind == 'cross_state'
+        ? 'cross_state'
+        : (prev == 'declared' || e.kind == 'declared'
+              ? 'declared'
+              : 'inferred');
   }
-  return (nodes, [for (final e in kinds.entries) GraphEdge(source: e.key.$1, target: e.key.$2, kind: e.value)]);
+  return (
+    nodes,
+    [
+      for (final e in kinds.entries)
+        GraphEdge(source: e.key.$1, target: e.key.$2, kind: e.value),
+    ],
+  );
 }
