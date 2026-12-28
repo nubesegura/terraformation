@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from terraformation.models import Graph, Instance, Output, StateDiff
+from terraformation_core.models import Graph, Instance, Output, StateDiff
 
 LockStatus = Literal["locked", "released", "none_detected"]
 

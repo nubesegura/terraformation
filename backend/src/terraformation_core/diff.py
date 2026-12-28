@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import difflib
 
-from terraformation.models import (
+from terraformation_core.models import (
     AttrChange,
     DiffCounts,
     Instance,

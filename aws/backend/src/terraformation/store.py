@@ -11,8 +11,8 @@ from boto3.dynamodb.conditions import Key
 from botocore.exceptions import ClientError
 
 from terraformation.keys import StateRef
-from terraformation.models import Instance, StateSummary
-from terraformation.parser import content_hash
+from terraformation_core.models import Instance, StateSummary
+from terraformation_core.parser import content_hash
 
 if TYPE_CHECKING:
     from mypy_boto3_dynamodb.service_resource import Table

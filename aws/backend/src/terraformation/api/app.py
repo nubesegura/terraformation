@@ -62,12 +62,12 @@ from terraformation.api.services import (
 )
 from terraformation.aws_map.loader import ResourceMap, default_map
 from terraformation.aws_map.resolver import ORPHAN_CHILD, Component, Resolution, resolve
-from terraformation.diff import diff_states
 from terraformation.graph import build_graph, build_project_graph, cap_nodes
 from terraformation.keys import DEFAULT_PATH, StateRef
-from terraformation.models import Graph, StateDiff, StateInfo
-from terraformation.parser import strip_instance_keys
 from terraformation.store import now_iso, plain
+from terraformation_core.diff import diff_states
+from terraformation_core.models import Graph, StateDiff, StateInfo
+from terraformation_core.parser import strip_instance_keys
 
 AppMode = Literal["main", "plans", "all"]
 _services: Services | None = None

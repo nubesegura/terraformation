@@ -8,12 +8,12 @@ from typing import Any
 from aws_lambda_powertools import Logger
 
 from terraformation.config import Settings
-from terraformation.diff import count_changes
 from terraformation.keys import StateRef, parse_key
-from terraformation.models import ParsedState
-from terraformation.parser import StateParseError, parse_state, summarize
 from terraformation.s3io import S3Reader, VEntry
 from terraformation.store import Store, now_iso, sort_value, ver_sk
+from terraformation_core.diff import count_changes
+from terraformation_core.models import ParsedState
+from terraformation_core.parser import StateParseError, parse_state, summarize
 
 logger = Logger(child=True)
 

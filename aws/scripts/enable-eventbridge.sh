@@ -2,7 +2,7 @@
 # MANUAL activation of EventBridge on the states bucket (alternative to the custom resource,
 # ManageBucketNotifications=false). Preserves the existing notification configuration.
 #
-#   scripts/enable-eventbridge.sh <bucket> [--apply] [--profile P]
+#   aws/scripts/enable-eventbridge.sh <bucket> [--apply] [--profile P]
 #
 # Without --apply it only shows the configuration that would be sent (dry-run).
 set -euo pipefail

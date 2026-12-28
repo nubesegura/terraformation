@@ -1,6 +1,6 @@
 """Local end-to-end smoke test (no AWS): FastAPI + moto + Flutter build in Chromium.
 
-    python scripts/e2e_smoke.py [--shots DIR]
+    python aws/scripts/e2e_smoke.py [--shots DIR]
 
 Requires `make web-build`, `pip install playwright uvicorn` and Chromium (PLAYWRIGHT_BROWSERS_PATH).
 """
@@ -14,8 +14,8 @@ import threading
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "backend"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "aws" / "backend"))
 FIX = ROOT / "backend" / "tests" / "fixtures"
 WEB = ROOT / "frontend" / "build" / "web"
 PORT = 8765

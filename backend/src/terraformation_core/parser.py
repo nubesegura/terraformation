@@ -7,8 +7,8 @@ import json
 import re
 from typing import Any
 
-from terraformation.masking import MASK, apply_sensitive_paths, mask_leaf
-from terraformation.models import Instance, Output, ParsedState, StateSummary
+from terraformation_core.masking import MASK, apply_sensitive_paths, mask_leaf
+from terraformation_core.models import Instance, Output, ParsedState, StateSummary
 
 MAX_VALUE_LEN = 4096
 MAX_MODULES_SUMMARY = 50

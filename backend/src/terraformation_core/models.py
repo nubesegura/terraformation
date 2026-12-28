@@ -36,7 +36,7 @@ class Instance(BaseModel):
 
     @property
     def module_base(self) -> str:
-        from terraformation.parser import strip_instance_keys
+        from terraformation_core.parser import strip_instance_keys
 
         return strip_instance_keys(self.module)
 

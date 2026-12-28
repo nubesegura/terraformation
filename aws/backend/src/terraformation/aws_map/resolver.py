@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from terraformation.aws_map.loader import MapEntry, ResourceMap
-from terraformation.masking import MASK
+from terraformation_core.masking import MASK
 
 # Providers that do not create AWS infrastructure (utilities). Listed separately, not hidden.
 HELPER_PROVIDERS = frozenset(

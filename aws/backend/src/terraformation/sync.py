@@ -11,8 +11,8 @@ from aws_lambda_powertools import Logger
 from terraformation.ingest import Ctx, finalize_key, ingest_version, record_delete_marker
 from terraformation.keys import parse_key, parse_lock_key
 from terraformation.locks import reconcile_lock
-from terraformation.models import ParsedState
 from terraformation.s3io import VEntry
+from terraformation_core.models import ParsedState
 
 logger = Logger(child=True)
 

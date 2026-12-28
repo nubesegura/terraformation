@@ -1,30 +1,19 @@
 [project]
-name = "terraformation"
+name = "terraformation-core"
 version = "0.1.0"
-description = "Serverless Terraform state viewer for S3 (modern successor of terraboard)"
+description = "Cloud-independent core of the Terraform state viewer: parser, differences and masking"
 requires-python = ">=3.13"
 license = { text = "Apache-2.0" }
 dependencies = [
-  "aws-lambda-powertools[tracer]>=3.0",
   "pydantic>=2.7",
-  "fastapi>=0.115",
-  "mangum>=0.19",
 ]
 
 [project.optional-dependencies]
 dev = [
-  "boto3",
-  "moto[dynamodb,s3,sqs,events]>=5",
   "pytest",
   "pytest-cov",
-  "httpx",
   "ruff",
   "mypy",
-  "boto3-stubs[dynamodb,s3,sqs,bedrock-runtime]",
-  "openapi-spec-validator",
-  "jsonschema",
-  "pyyaml",
-  "types-PyYAML",
 ]
 
 [build-system]

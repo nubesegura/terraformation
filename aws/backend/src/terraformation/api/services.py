@@ -19,10 +19,10 @@ from fastapi import HTTPException
 from terraformation.api.schemas import LockOut
 from terraformation.config import Settings
 from terraformation.keys import DEFAULT_PATH, StateRef
-from terraformation.models import ParsedState
-from terraformation.parser import StateParseError, parse_state
 from terraformation.s3io import S3Reader
 from terraformation.store import Store, plain
+from terraformation_core.models import ParsedState
+from terraformation_core.parser import StateParseError, parse_state
 
 logger = Logger(service="api")
 

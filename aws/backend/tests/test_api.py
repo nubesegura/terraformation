@@ -270,7 +270,7 @@ def test_openapi_contract_valid_and_in_sync():
 
     spec = create_app("all").openapi()
     validate(spec)
-    committed = Path(__file__).resolve().parents[2] / "docs" / "openapi.yaml"
+    committed = Path(__file__).resolve().parents[3] / "docs" / "openapi.yaml"
     assert yaml.safe_load(committed.read_text(encoding="utf-8")) == json.loads(json.dumps(spec)), (
         "run `make openapi`"
     )

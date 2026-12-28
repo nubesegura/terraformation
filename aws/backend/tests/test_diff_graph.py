@@ -1,8 +1,8 @@
-from terraformation.diff import count_changes, diff_states
 from terraformation.graph import build_graph, build_project_graph
-from terraformation.masking import MASK
-from terraformation.models import Instance, ParsedState, StateInfo
-from terraformation.parser import parse_state
+from terraformation_core.diff import count_changes, diff_states
+from terraformation_core.masking import MASK
+from terraformation_core.models import Instance, ParsedState, StateInfo
+from terraformation_core.parser import parse_state
 
 
 def _states(fixture_bytes):

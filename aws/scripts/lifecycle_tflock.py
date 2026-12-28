@@ -6,7 +6,7 @@ S3 does not filter by suffix; we use the exact key of each lock as ``Prefix``
 Usage (read-only on AWS; you apply the result yourself):
 
     aws s3api list-objects-v2 --bucket MI_BUCKET --query 'Contents[].Key' --output text \
-      | tr '\\t' '\\n' | python scripts/lifecycle_tflock.py --days 30 > rules.json
+      | tr '\\t' '\\n' | python aws/scripts/lifecycle_tflock.py --days 30 > rules.json
 
 IMPORTANT: PutBucketLifecycleConfiguration replaces the WHOLE configuration; merge these
 rules with the ones you already have (``aws s3api get-bucket-lifecycle-configuration``).

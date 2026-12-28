@@ -6,9 +6,9 @@ from typing import Any
 
 from terraformation.aws_map.loader import ResourceMap, default_map
 from terraformation.aws_map.resolver import lambda_matches, normalize_lambda_ref, resolve
-from terraformation.masking import MASK
-from terraformation.models import Graph, GraphEdge, GraphNode, ModuleEdge, ParsedState
-from terraformation.parser import strip_instance_keys
+from terraformation_core.masking import MASK
+from terraformation_core.models import Graph, GraphEdge, GraphNode, ModuleEdge, ParsedState
+from terraformation_core.parser import strip_instance_keys
 
 # Data sources that only describe the caller's context; the client hides them by default.
 CONTEXT_TYPES = frozenset(

@@ -2,11 +2,11 @@
 
 Usage (see docs/AWS_MAP.md):
 
-    python scripts/check_aws_map.py                          # structure + CloudFormation types (if cfn-lint is installed)
-    python scripts/check_aws_map.py --provider-schema s.json # also: types and attributes against the AWS provider
-    python scripts/check_aws_map.py --download-schema        # generates the schema with `terraform providers schema`
-    python scripts/check_aws_map.py --coverage cov.json      # report of unmapped types (GET /api/aws-map/coverage)
-    python scripts/check_aws_map.py --coverage cov.json --propose
+    python aws/scripts/check_aws_map.py                          # structure + CloudFormation types (if cfn-lint is installed)
+    python aws/scripts/check_aws_map.py --provider-schema s.json # also: types and attributes against the AWS provider
+    python aws/scripts/check_aws_map.py --download-schema        # generates the schema with `terraform providers schema`
+    python aws/scripts/check_aws_map.py --coverage cov.json      # report of unmapped types (GET /api/aws-map/coverage)
+    python aws/scripts/check_aws_map.py --coverage cov.json --propose
 
 Proposals are NEVER applied automatically: matching names without review would be guessing. They are printed so a
 person can review them, adjust the identity and copy them to resource_map.json.
@@ -23,8 +23,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "backend" / "src"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "aws" / "backend" / "src"))
 
 from terraformation.aws_map.loader import (
     DEFAULT_PATH,

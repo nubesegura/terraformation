@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the single package of the Lambdas (Python 3.13, arm64) in backend/build/package.
+# Builds the single package of the Lambdas (Python 3.13, arm64) in aws/backend/build/package.
 set -euo pipefail
 cd "$(dirname "$0")/../backend"
 rm -rf build/package && mkdir -p build/package
@@ -13,7 +13,7 @@ else
     --implementation cp --python-version 3.13 --only-binary=:all: \
     --upgrade -r requirements.txt
 fi
-cp -r src/terraformation build/package/
+cp -r src/terraformation ../../backend/src/terraformation_core build/package/
 find build/package -name '__pycache__' -type d -prune -exec rm -rf {} +
 find build/package -name '*.dist-info' -type d -prune -exec rm -rf {} +
 # boto3/botocore and their dependencies already ship in the Lambda runtime

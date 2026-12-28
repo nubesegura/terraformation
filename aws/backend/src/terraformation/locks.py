@@ -14,9 +14,9 @@ from aws_lambda_powertools import Logger
 
 from terraformation.ingest import Ctx
 from terraformation.keys import StateRef, parse_lock_key
-from terraformation.models import LockInfo
 from terraformation.s3io import VEntry
 from terraformation.store import lock_sk, now_iso
+from terraformation_core.models import LockInfo
 
 logger = Logger(child=True)
 

@@ -10,7 +10,7 @@ from terraformation.aws_map.loader import (
     STATE_UNAVAILABLE,
     load_map,
 )
-from terraformation.masking import MASK
+from terraformation_core.masking import MASK
 
 TODAY = date(2026, 10, 3)
 

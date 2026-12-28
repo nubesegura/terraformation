@@ -1,7 +1,7 @@
 import pytest
 
-from terraformation.masking import MASK
-from terraformation.parser import StateParseError, parse_state, short_provider, summarize
+from terraformation_core.masking import MASK
+from terraformation_core.parser import StateParseError, parse_state, short_provider, summarize
 
 
 def test_tf012(fixture_bytes):

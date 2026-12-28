@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from terraformation.models import StateDiff
+from terraformation_core.models import StateDiff
 
 MAX_RESOURCES = 60
 MAX_VALUE = 80
