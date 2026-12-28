@@ -1,30 +1,20 @@
 [project]
-name = "terraformation"
+name = "terraformation-core"
 version = "0.1.0"
-description = "Serverless Terraform state viewer for S3 (modern successor of terraboard)"
+description = "Cloud-independent core of the Terraform state viewer: parser, differences, masking, ingestion rules, graph and read API"
 requires-python = ">=3.13"
 license = { text = "Apache-2.0" }
 dependencies = [
-  "aws-lambda-powertools[tracer]>=3.0",
-  "pydantic>=2.7",
   "fastapi>=0.115",
-  "mangum>=0.19",
+  "pydantic>=2.7",
 ]
 
 [project.optional-dependencies]
 dev = [
-  "boto3",
-  "moto[dynamodb,s3,sqs,events]>=5",
   "pytest",
   "pytest-cov",
-  "httpx",
   "ruff",
   "mypy",
-  "boto3-stubs[dynamodb,s3,sqs,bedrock-runtime]",
-  "openapi-spec-validator",
-  "jsonschema",
-  "pyyaml",
-  "types-PyYAML",
 ]
 
 [build-system]
@@ -41,8 +31,17 @@ src = ["src", "tests"]
 extend-exclude = ["build"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "S", "C4", "RUF"]
+select = ["E", "F", "I", "UP", "B", "SIM", "S", "C4", "RUF", "TID251"]
 ignore = ["S101", "RUF012"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"boto3".msg = "The core imports no cloud library or runtime helper."
+"botocore".msg = "The core imports no cloud library or runtime helper."
+"aws_lambda_powertools".msg = "The core imports no cloud library or runtime helper."
+"mangum".msg = "The core imports no cloud library or runtime helper."
+"aws_xray_sdk".msg = "The core imports no cloud library or runtime helper."
+"google".msg = "The core imports no cloud library or runtime helper."
+"terraformation".msg = "The core does not depend on an edition."
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S105", "S106", "S108", "E501"]

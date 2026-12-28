@@ -12,4 +12,4 @@ flutter build web --release --no-web-resources-cdn   # recursos locales (compati
 ```
 
 La app lee `config.json` en tiempo de ejecución (ver `make web-config` en la raíz). Para desarrollo
-local con la API simulada: `python scripts/e2e_smoke.py --shots /tmp/shots` desde la raíz.
+local con la API simulada: `python aws/scripts/e2e_smoke.py --shots /tmp/shots` desde la raíz.

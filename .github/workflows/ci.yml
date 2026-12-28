@@ -24,11 +24,14 @@ jobs:
       - name: Entorno Python 3.13
         run: |
           uv venv --python 3.13 .venv
-          uv pip install --python .venv/bin/python -e "backend[dev]"
-      - run: .venv/bin/ruff check backend scripts
-      - run: .venv/bin/ruff format --check backend scripts
+          uv pip install --python .venv/bin/python -e backend -e "aws/backend[dev]"
+      - run: .venv/bin/ruff check backend aws/backend scripts aws/scripts
+      - run: .venv/bin/ruff format --check backend aws/backend scripts aws/scripts
       - run: cd backend && ../.venv/bin/mypy src
-      - run: cd backend && ../.venv/bin/pytest --cov=terraformation
+      - run: cd aws/backend && ../../.venv/bin/mypy src
+      - run: cd backend && ../.venv/bin/pytest --cov=terraformation_core
+      - run: make test-core
+      - run: cd aws/backend && ../../.venv/bin/pytest --cov=terraformation --cov=terraformation_core
       - name: Contrato OpenAPI sincronizado
         run: |
           .venv/bin/python scripts/export_openapi.py --check

@@ -5,6 +5,7 @@ __pycache__/
 .ruff_cache/
 .pytest_cache/
 backend/build/
+aws/backend/build/
 .coverage
 .aws-sam/
 packaged-*.yaml

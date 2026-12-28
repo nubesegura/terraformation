@@ -48,22 +48,30 @@ help: ## Show this help
 .PHONY: install
 install: ## Create the venv (Python 3.13) and install development dependencies
 	uv venv --python 3.13 $(VENV)
-	uv pip install --python $(PY) -e "backend[dev]" cfn-lint checkov aws-sam-cli
+	uv pip install --python $(PY) -e backend -e "aws/backend[dev]" cfn-lint checkov aws-sam-cli
 
 .PHONY: lint
 lint: ## ruff (lint + format) and mypy
-	$(BIN)/ruff check backend scripts
-	$(BIN)/ruff format --check backend scripts
+	$(BIN)/ruff check backend aws/backend scripts aws/scripts
+	$(BIN)/ruff format --check backend aws/backend scripts aws/scripts
 	cd backend && ../$(BIN)/mypy src
+	cd aws/backend && ../../$(BIN)/mypy src
 
 .PHONY: fmt
 fmt: ## Format the Python code
-	$(BIN)/ruff check --fix backend scripts
-	$(BIN)/ruff format backend scripts
+	$(BIN)/ruff check --fix backend aws/backend scripts aws/scripts
+	$(BIN)/ruff format backend aws/backend scripts aws/scripts
 
 .PHONY: test
 test: ## Backend tests (moto, no real AWS)
-	cd backend && ../$(BIN)/pytest --cov=terraformation --cov-report=term-missing:skip-covered
+	cd backend && ../$(BIN)/pytest --cov=terraformation_core --cov-report=term-missing:skip-covered
+	cd aws/backend && ../../$(BIN)/pytest --cov=terraformation --cov=terraformation_core --cov-report=term-missing:skip-covered
+
+.PHONY: test-core
+test-core: ## Core tests in an environment with only the core installed (no cloud library)
+	uv venv --clear --python 3.13 backend/build/core-venv
+	uv pip install --python backend/build/core-venv/bin/python -e "backend[dev]"
+	cd backend && build/core-venv/bin/pytest
 
 .PHONY: openapi
 openapi: ## Regenerate docs/openapi.yaml from FastAPI
@@ -71,25 +79,25 @@ openapi: ## Regenerate docs/openapi.yaml from FastAPI
 
 .PHONY: cfn-lint
 cfn-lint: ## Validate the templates with cfn-lint (W3002: local paths from `sam package`; W1028: false positive with !If inside conditional resources)
-	$(BIN)/cfn-lint infra/template.yaml infra/nested/*.yaml --ignore-checks W3002 W1028
+	$(BIN)/cfn-lint aws/infra/template.yaml aws/infra/nested/*.yaml --ignore-checks W3002 W1028
 
 .PHONY: aws-map-check
 aws-map-check: ## Check the Terraform -> AWS resources map (docs/AWS_MAP.md)
-	$(PY) scripts/check_aws_map.py
+	$(PY) aws/scripts/check_aws_map.py
 
 .PHONY: sam-validate
 sam-validate: ## Validate the templates with SAM CLI (expands the Transform; does not touch AWS)
-	for t in infra/template.yaml infra/nested/*.yaml; do \
+	for t in aws/infra/template.yaml aws/infra/nested/*.yaml; do \
 	  AWS_DEFAULT_REGION=$(REGION) AWS_ACCESS_KEY_ID=x AWS_SECRET_ACCESS_KEY=x $(SAM) validate -t $$t || exit 1; \
 	done
 
 .PHONY: checkov
 checkov: ## Scan the templates with checkov (no external downloads)
-	$(BIN)/checkov -d infra --framework cloudformation --compact --quiet --skip-download
+	$(BIN)/checkov -d aws/infra --framework cloudformation --compact --quiet --skip-download
 
 .PHONY: guard
 guard: ## Scan the templates with cfn-guard (requires the cfn-guard binary)
-	for f in infra/nested/*.yaml; do cfn-guard validate -d $$f -r infra/guard/terraformation.guard --show-summary fail || exit 1; done
+	for f in aws/infra/nested/*.yaml; do cfn-guard validate -d $$f -r aws/infra/guard/terraformation.guard --show-summary fail || exit 1; done
 
 .PHONY: web-analyze web-test web-build
 web-analyze: ## flutter analyze
@@ -100,12 +108,12 @@ web-build: ## Build Flutter web (local resources, no CDN)
 	cd frontend && $(FLUTTER) build web --release --no-web-resources-cdn
 
 .PHONY: check
-check: lint test openapi cfn-lint sam-validate aws-map-check checkov ## Everything verifiable locally (backend + templates)
+check: lint test test-core openapi cfn-lint sam-validate aws-map-check checkov ## Everything verifiable locally (backend + templates)
 	git diff --exit-code docs/openapi.yaml
 
 .PHONY: build-backend
-build-backend: ## Build the Lambda package (arm64) in backend/build/package
-	./scripts/build_lambda.sh
+build-backend: ## Build the Lambda package (arm64) in aws/backend/build/package
+	./aws/scripts/build_lambda.sh
 
 # ----------------------------------------------------------------------------- deployment (you run it)
 .PHONY: require-deploy-vars
@@ -114,17 +122,17 @@ require-deploy-vars:
 
 .PHONY: ensure-artifact-bucket
 ensure-artifact-bucket: require-deploy-vars ## Create the artifacts bucket (name derived from the standard) if it does not exist
-	bash scripts/ensure-artifact-bucket.sh $(ARTIFACT_BUCKET_NAME) $(REGION) $(ENV_TYPE) $(AWS_PROFILE_ARG)
+	bash aws/scripts/ensure-artifact-bucket.sh $(ARTIFACT_BUCKET_NAME) $(REGION) $(ENV_TYPE) $(AWS_PROFILE_ARG)
 
 .PHONY: package
 package: $(if $(ARTIFACT_BUCKET),require-deploy-vars,ensure-artifact-bucket) build-backend ## Package and upload the code/nested templates to the artifacts bucket
-	$(SAM) package --template-file infra/template.yaml \
+	$(SAM) package --template-file aws/infra/template.yaml \
 	  --s3-bucket $(ARTIFACT_BUCKET_NAME) --s3-prefix $(S3_PREFIX) \
-	  --output-template-file infra/packaged-$(ENV).yaml --region $(REGION) $(AWS_PROFILE_ARG)
+	  --output-template-file aws/infra/packaged-$(ENV).yaml --region $(REGION) $(AWS_PROFILE_ARG)
 
 .PHONY: deploy
 deploy: package ## Create/update the stack (MANAGE_NOTIFICATIONS=true enables EventBridge on the bucket; BOUNDARY_POLICY_NAME sets the IAM boundary)
-	$(SAM) deploy --template-file infra/packaged-$(ENV).yaml --stack-name $(STACK) \
+	$(SAM) deploy --template-file aws/infra/packaged-$(ENV).yaml --stack-name $(STACK) \
 	  --s3-bucket $(ARTIFACT_BUCKET_NAME) --s3-prefix $(S3_PREFIX) --region $(REGION) $(AWS_PROFILE_ARG) \
 	  --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND --no-fail-on-empty-changeset --no-confirm-changeset \
 	  --parameter-overrides AppName=$(APP_NAME) Environment=$(ENV) StateBucketName=$(STATE_BUCKET) \
@@ -134,7 +142,7 @@ deploy: package ## Create/update the stack (MANAGE_NOTIFICATIONS=true enables Ev
 
 .PHONY: changeset
 changeset: package ## Only create a change set for review (applies no changes)
-	$(SAM) deploy --template-file infra/packaged-$(ENV).yaml --stack-name $(STACK) \
+	$(SAM) deploy --template-file aws/infra/packaged-$(ENV).yaml --stack-name $(STACK) \
 	  --s3-bucket $(ARTIFACT_BUCKET_NAME) --s3-prefix $(S3_PREFIX) --region $(REGION) $(AWS_PROFILE_ARG) \
 	  --capabilities CAPABILITY_IAM CAPABILITY_AUTO_EXPAND --no-execute-changeset --no-confirm-changeset \
 	  --parameter-overrides AppName=$(APP_NAME) Environment=$(ENV) StateBucketName=$(STATE_BUCKET) \
@@ -158,12 +166,12 @@ reconcile-now: ## Run the reconciliation manually
 
 .PHONY: enable-eventbridge-manual
 enable-eventbridge-manual: ## (ManageBucketNotifications=false) show the config to apply; add APPLY=1 to apply it
-	./scripts/enable-eventbridge.sh $(STATE_BUCKET) $(if $(APPLY),--apply,) $(AWS_PROFILE_ARG)
+	./aws/scripts/enable-eventbridge.sh $(STATE_BUCKET) $(if $(APPLY),--apply,) $(AWS_PROFILE_ARG)
 
 .PHONY: lifecycle-rules
 lifecycle-rules: ## Generate lifecycle rules (JSON) to expire non-current .tflock versions (DAYS=30)
 	@$(AWS) s3api list-objects-v2 --bucket $(STATE_BUCKET) --query 'Contents[].Key' --output text \
-	  | tr '\t' '\n' | $(PY) scripts/lifecycle_tflock.py --days $(or $(DAYS),30)
+	  | tr '\t' '\n' | $(PY) aws/scripts/lifecycle_tflock.py --days $(or $(DAYS),30)
 
 .PHONY: create-user
 create-user: ## Create a Cognito user: make create-user EMAIL=ana@example.com
@@ -197,4 +205,4 @@ dlq-peek: ## Read (without deleting) the DLQ messages
 
 .PHONY: clean
 clean: ## Clean local artifacts
-	rm -rf backend/build infra/packaged-*.yaml .pytest_cache .mypy_cache .ruff_cache
+	rm -rf backend/build aws/backend/build aws/infra/packaged-*.yaml .pytest_cache .mypy_cache .ruff_cache

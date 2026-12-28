@@ -71,7 +71,7 @@ jobs:
       - name: Entorno Python
         run: |
           uv venv --python 3.13 .venv
-          uv pip install --python .venv/bin/python -e "backend[dev]" aws-sam-cli
+          uv pip install --python .venv/bin/python -e backend -e "aws/backend[dev]" aws-sam-cli
       - name: Desplegar infraestructura
         # EXTRA_PARAMS is intentionally left unquoted (several Key=Value pairs); it was already validated above.
         # The EventBridge rules on the states bucket are owned by the bucket owner (add-ons), so the stack does not

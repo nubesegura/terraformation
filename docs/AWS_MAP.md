@@ -13,11 +13,11 @@ The Terraform elements view is still available (**Terraform** tab); the **AWS re
 
 | Piece | Path |
 |---|---|
-| Map (source of truth) | `backend/src/terraformation/aws_map/resource_map.json` |
-| Loader (never raises) | `backend/src/terraformation/aws_map/loader.py` |
-| Resolver | `backend/src/terraformation/aws_map/resolver.py` |
+| Map (source of truth) | `aws/backend/src/terraformation/aws_map/resource_map.json` |
+| Loader (never raises) | `aws/backend/src/terraformation/aws_map/loader.py` |
+| Resolver | `aws/backend/src/terraformation/aws_map/resolver.py` |
 | API | `GET /api/projects/{project}/aws-resources` and `GET /api/aws-map/coverage` |
-| Verification and proposals | `scripts/check_aws_map.py` (`make aws-map-check`) |
+| Verification and proposals | `aws/scripts/check_aws_map.py` (`make aws-map-check`) |
 
 ## Map format
 
@@ -75,7 +75,7 @@ create AWS resources, but they are not hidden either. The API never returns an e
 
 1. **See what is missing.** `GET /api/aws-map/coverage` checks the current states of all projects and lists the
    unmapped types (with instance count, affected states and reason). Save it to a file.
-2. **Propose entries.** `python scripts/check_aws_map.py --coverage coverage.json --propose` suggests a `provisional`
+2. **Propose entries.** `python aws/scripts/check_aws_map.py --coverage coverage.json --propose` suggests a `provisional`
    entry for the `aws_*` types that match a CloudFormation type **exactly**. Proposals are
    **not applied automatically**: review the identity (is it `arn` or `id`?) and whether it is a child resource, and copy them to the map.
 3. **Verify.** `make aws-map-check` validates the structure, that parents exist and that there are no cycles, and that each
@@ -83,7 +83,7 @@ create AWS resources, but they are not hidden either. The API never returns an e
    (runs `terraform providers schema -json`; downloads the AWS provider, ~700 MB) it also checks that each type and
    attribute exists in the Terraform provider.
 4. **Update `reviewed_at`** when you review the map (turns off the outdated notice).
-5. Add a test if the entry has an unusual link rule (`backend/tests/test_aws_map.py`).
+5. Add a test if the entry has an unusual link rule (`aws/backend/tests/test_aws_map.py`).
 
 CI runs the structural and CloudFormation-type verification on every change. The check against the Terraform provider
 is manual (heavy); run it when reviewing the map and on provider major version bumps.

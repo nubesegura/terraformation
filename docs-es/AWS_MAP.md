@@ -12,11 +12,11 @@ La vista de elementos de Terraform sigue disponible (pestaña **Terraform**); la
 
 | Pieza | Ruta |
 |---|---|
-| Mapa (fuente de verdad) | `backend/src/terraformation/aws_map/resource_map.json` |
-| Cargador (nunca lanza) | `backend/src/terraformation/aws_map/loader.py` |
-| Resolvedor | `backend/src/terraformation/aws_map/resolver.py` |
+| Mapa (fuente de verdad) | `aws/backend/src/terraformation/aws_map/resource_map.json` |
+| Cargador (nunca lanza) | `aws/backend/src/terraformation/aws_map/loader.py` |
+| Resolvedor | `aws/backend/src/terraformation/aws_map/resolver.py` |
 | API | `GET /api/projects/{project}/aws-resources` y `GET /api/aws-map/coverage` |
-| Verificación y propuestas | `scripts/check_aws_map.py` (`make aws-map-check`) |
+| Verificación y propuestas | `aws/scripts/check_aws_map.py` (`make aws-map-check`) |
 
 ## Formato del mapa
 
@@ -74,7 +74,7 @@ recursos AWS, pero tampoco se esconden. La API nunca devuelve error por un mapa 
 
 1. **Ver qué falta.** `GET /api/aws-map/coverage` revisa los states vigentes de todos los proyectos y lista los
    tipos sin mapear (con número de instancias, states afectados y motivo). Guárdalo en un archivo.
-2. **Proponer entradas.** `python scripts/check_aws_map.py --coverage cobertura.json --propose` sugiere, para los
+2. **Proponer entradas.** `python aws/scripts/check_aws_map.py --coverage cobertura.json --propose` sugiere, para los
    tipos `aws_*` que coinciden **exactamente** con un tipo de CloudFormation, una entrada `provisional`. Las propuestas
    **no se aplican solas**: revisa la identidad (¿es `arn` o `id`?) y si es un recurso hijo, y cópialas al mapa.
 3. **Verificar.** `make aws-map-check` valida la estructura, que los padres existan y que no haya ciclos, y que cada
@@ -82,7 +82,7 @@ recursos AWS, pero tampoco se esconden. La API nunca devuelve error por un mapa 
    (ejecuta `terraform providers schema -json`; descarga el proveedor AWS, ~700 MB) comprueba además que cada tipo y
    atributo exista en el proveedor de Terraform.
 4. **Actualizar `reviewed_at`** al revisar el mapa (apaga el aviso de desactualizado).
-5. Añade un test si la entrada tiene una regla de enlace poco habitual (`backend/tests/test_aws_map.py`).
+5. Añade un test si la entrada tiene una regla de enlace poco habitual (`aws/backend/tests/test_aws_map.py`).
 
 El CI ejecuta la verificación estructural y de tipos de CloudFormation en cada cambio. La comprobación contra el proveedor de
 Terraform es manual (pesada); se recomienda correrla al revisar el mapa y al subir de versión mayor del proveedor.
