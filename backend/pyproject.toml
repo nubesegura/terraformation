@@ -1,10 +1,11 @@
 [project]
 name = "terraformation-core"
 version = "0.1.0"
-description = "Cloud-independent core of the Terraform state viewer: parser, differences and masking"
+description = "Cloud-independent core of the Terraform state viewer: parser, differences, masking, ingestion rules, graph and read API"
 requires-python = ">=3.13"
 license = { text = "Apache-2.0" }
 dependencies = [
+  "fastapi>=0.115",
   "pydantic>=2.7",
 ]
 
@@ -30,8 +31,17 @@ src = ["src", "tests"]
 extend-exclude = ["build"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM", "S", "C4", "RUF"]
+select = ["E", "F", "I", "UP", "B", "SIM", "S", "C4", "RUF", "TID251"]
 ignore = ["S101", "RUF012"]
+
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"boto3".msg = "The core imports no cloud library or runtime helper."
+"botocore".msg = "The core imports no cloud library or runtime helper."
+"aws_lambda_powertools".msg = "The core imports no cloud library or runtime helper."
+"mangum".msg = "The core imports no cloud library or runtime helper."
+"aws_xray_sdk".msg = "The core imports no cloud library or runtime helper."
+"google".msg = "The core imports no cloud library or runtime helper."
+"terraformation".msg = "The core does not depend on an edition."
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S105", "S106", "S108", "E501"]

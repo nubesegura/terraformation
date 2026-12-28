@@ -4,18 +4,14 @@ from __future__ import annotations
 
 import os
 
-from pydantic import BaseModel
+from terraformation_core.settings import Settings as CoreSettings
 
 
-class Settings(BaseModel):
+class Settings(CoreSettings):
     table_name: str = ""
-    state_bucket: str = ""
-    lock_alert_minutes: int = 30
-    max_state_bytes: int = 40 * 1024 * 1024
     enable_plans_api: bool = False
     enable_bedrock: bool = False
     bedrock_model_id: str = ""
-    deadline_margin_s: int = 60
 
     @classmethod
     def from_env(cls) -> Settings:

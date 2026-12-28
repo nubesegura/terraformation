@@ -67,6 +67,12 @@ test: ## Backend tests (moto, no real AWS)
 	cd backend && ../$(BIN)/pytest --cov=terraformation_core --cov-report=term-missing:skip-covered
 	cd aws/backend && ../../$(BIN)/pytest --cov=terraformation --cov=terraformation_core --cov-report=term-missing:skip-covered
 
+.PHONY: test-core
+test-core: ## Core tests in an environment with only the core installed (no cloud library)
+	uv venv --clear --python 3.13 backend/build/core-venv
+	uv pip install --python backend/build/core-venv/bin/python -e "backend[dev]"
+	cd backend && build/core-venv/bin/pytest
+
 .PHONY: openapi
 openapi: ## Regenerate docs/openapi.yaml from FastAPI
 	$(PY) scripts/export_openapi.py
@@ -102,7 +108,7 @@ web-build: ## Build Flutter web (local resources, no CDN)
 	cd frontend && $(FLUTTER) build web --release --no-web-resources-cdn
 
 .PHONY: check
-check: lint test openapi cfn-lint sam-validate aws-map-check checkov ## Everything verifiable locally (backend + templates)
+check: lint test test-core openapi cfn-lint sam-validate aws-map-check checkov ## Everything verifiable locally (backend + templates)
 	git diff --exit-code docs/openapi.yaml
 
 .PHONY: build-backend

@@ -76,8 +76,9 @@ flowchart LR
 
 | Pieza | Tecnología | Responsabilidad |
 |---|---|---|
-| `infra/` | CloudFormation + SAM (stack raíz + 4 anidados) | Toda la infraestructura (sin Terraform) |
-| `backend/src/terraformation` | Python 3.13, **Pydantic v2**, **FastAPI**, Powertools | Parser, diff, grafo, ingesta, locks, API |
+| `aws/infra/` | CloudFormation + SAM (stack raíz + 4 anidados) | Toda la infraestructura (sin Terraform) |
+| `backend/src/terraformation_core` | Python 3.13, **Pydantic v2**, **FastAPI** | Lógica común sin librerías de nube: parser, enmascarado, diff, grafo, ingesta, locks, rutas comunes de la API |
+| `aws/backend/src/terraformation` | Python 3.13, boto3, Powertools, Mangum | Adaptadores de AWS y handlers Lambda: S3, DynamoDB, rutas de AWS, mapa de recursos AWS |
 | `frontend/` | Flutter web, Riverpod, go_router, fl_chart | UI: dashboard, timeline, diff, grafo, búsqueda, locks |
 | `docs/openapi.yaml` | Generado por FastAPI | Contrato de la API (el cliente Dart se valida contra él) |
 | `docs/DECISIONS.md` | — | Decisiones de diseño y su justificación |
@@ -137,7 +138,7 @@ terraform {
 | Componente de terraboard | Reemplazo serverless en Terraformation |
 |---|---|
 | Binario Go + servidor HTTP (`main.go`, `api/`) | **API Gateway HTTP API** + Lambda **FastAPI/Mangum** (`api/app.py`); contrato OpenAPI generado |
-| Base de datos SQL (GORM: PostgreSQL/SQLite, `db/`, `types/db.go`) | **DynamoDB** tabla única + 2 GSI (`store.py`, [modelo](DATA_MODEL.md)); sin guardar el state crudo |
+| Base de datos SQL (GORM: PostgreSQL/SQLite, `db/`, `types/db.go`) | **DynamoDB** tabla única + 2 GSI (`store.py` en el núcleo y en `aws/`, [modelo](DATA_MODEL.md)); sin guardar el state crudo |
 | Sincronización periódica por polling (`state/aws.go`) | **Eventos** S3 → EventBridge → Lambda `ingest`; backfill inicial + reconciliación semanal (Scheduler) |
 | Proveedores `state/` (S3, GCS, TFC, GitLab) | Solo **S3** (`s3io.py`); lectura por `versionId` |
 | Parser del state (`state/state.go`, `types/json.go`) | `parser.py` — state **v4** (TF 0.12 → 1.x y OpenTofu), con `dependencies`, `sensitive_attributes` y enmascarado |
@@ -335,7 +336,7 @@ aws s3api put-bucket-lifecycle-configuration --bucket <bucket> --lifecycle-confi
 
 ## Parámetros del stack
 
-Los principales (lista completa en [`infra/template.yaml`](../infra/template.yaml)):
+Los principales (lista completa en [`aws/infra/template.yaml`](../aws/infra/template.yaml)):
 
 | Parámetro | Por defecto | Descripción |
 |---|---|---|
@@ -377,7 +378,7 @@ Logs estructurados (JSON) en CloudWatch: `/aws/lambda/<app>-<env>-{ingest,locks,
 * **Cifrado**: claves administradas por AWS (DynamoDB, SQS-SSE, S3 SSE-S3) — sin costo de KMS.
 * **API**: Cognito + authorizer JWT nativo, CORS restringido al dominio de CloudFront, throttling, sin docs públicas.
 * **Frontend**: bucket S3 privado + CloudFront con OAC, HTTPS obligatorio y cabeceras de seguridad (CSP, HSTS, `frame-ancestors 'none'`).
-* **Plantillas validadas** con `cfn-lint`, `checkov` (0 hallazgos; omisiones justificadas en `Metadata`) y reglas propias de `cfn-guard` (`infra/guard`).
+* **Plantillas validadas** con `cfn-lint`, `checkov` (0 hallazgos; omisiones justificadas en `Metadata`) y reglas propias de `cfn-guard` (`aws/infra/guard`).
 * Nada de credenciales, IDs de cuenta ni nombres reales de buckets en el repo (fixtures anonimizados).
 
 ---
@@ -386,22 +387,26 @@ Logs estructurados (JSON) en CloudWatch: `/aws/lambda/<app>-<env>-{ingest,locks,
 
 ```bash
 make install        # venv Python 3.13 + dependencias
-make check          # ruff, mypy, pytest (moto), OpenAPI sincronizado, cfn-lint, checkov
+make check          # ruff, mypy, pytest (moto), tests del núcleo solo, OpenAPI sincronizado, cfn-lint, sam validate, mapa AWS, checkov
+make test-core      # tests del núcleo con solo el núcleo instalado (sin librerías de nube)
 make openapi        # regenera docs/openapi.yaml tras cambiar la API
 make guard          # cfn-guard (requiere el binario)
 make web-analyze web-test web-build
-python scripts/e2e_smoke.py --shots /tmp/shots   # FastAPI + moto + build de Flutter en Chromium
+python aws/scripts/e2e_smoke.py --shots /tmp/shots   # FastAPI + moto + build de Flutter en Chromium
 ```
 
 Estructura:
 
 ```
-backend/src/terraformation/   parser · masking · diff · graph · keys · store · ingest · locks · sync · api/ · handlers/
-backend/tests/                pytest + moto + fixtures anonimizados (tfstate 0.12 → 1.9 / OpenTofu, tflock)
-infra/                        template.yaml + nested/{storage,web,ingestion,api}.yaml + guard/
-frontend/                     Flutter web (features/{dashboard,projects,state,diff,graph,search,locks,shell})
-docs/                         DECISIONS · DATA_MODEL · GITFLOW · openapi.yaml
-scripts/                      build_lambda · enable-eventbridge · lifecycle_tflock · export_openapi · e2e_smoke
+backend/src/terraformation_core/   parser · masking · diff · models · names · ports · settings · graph · store · ingest · locks · sync · api/
+backend/tests/                     tests del parser + fixtures anonimizados (tfstate 0.12 → 1.9 / OpenTofu, tflock), compartidos con aws/
+aws/backend/src/terraformation/    config · keys · s3io · runtime · store · graph · ingest · locks · sync · api/ · handlers/ · aws_map/
+aws/backend/tests/                 pytest + moto
+aws/infra/                         template.yaml + nested/{storage,web,ingestion,api}.yaml + guard/
+aws/scripts/                       build_lambda · check_aws_map · e2e_smoke · enable-eventbridge · ensure-artifact-bucket · lifecycle_tflock
+frontend/                          Flutter web (features/{dashboard,projects,state,diff,graph,search,locks,shell})
+docs/                              DECISIONS · DATA_MODEL · GITFLOW · openapi.yaml
+scripts/                           export_openapi · check_dart_models
 ```
 
 ---

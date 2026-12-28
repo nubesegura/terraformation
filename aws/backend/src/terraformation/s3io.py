@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
+
+from terraformation_core.ports import VEntry
 
 if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
@@ -13,16 +14,6 @@ if TYPE_CHECKING:
 
 def iso(dt: datetime) -> str:
     return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-
-
-@dataclass(frozen=True)
-class VEntry:
-    key: str
-    version_id: str
-    last_modified: str
-    is_latest: bool
-    is_delete_marker: bool
-    size: int = 0
 
 
 class S3Reader:

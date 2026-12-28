@@ -13,7 +13,7 @@ flutter build web --release --no-web-resources-cdn   # local resources (CSP comp
 ```
 
 The app reads `config.json` at runtime (see `make web-config` at the repo root). For local development
-with the simulated API: `python scripts/e2e_smoke.py --shots /tmp/shots` from the repo root.
+with the simulated API: `python aws/scripts/e2e_smoke.py --shots /tmp/shots` from the repo root.
 
 ## Languages
 

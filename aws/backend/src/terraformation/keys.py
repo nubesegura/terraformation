@@ -10,28 +10,29 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from terraformation_core.names import DEFAULT_WORKSPACE
+from terraformation_core.names import StateRef as CoreStateRef
+from terraformation_core.names import split_sid as split_core_sid
+
 WORKSPACE_PREFIX = "env:"
-DEFAULT_WORKSPACE = "default"
 DEFAULT_PATH = "terraform.tfstate"
 STATE_SUFFIX = ".tfstate"
 LOCK_SUFFIX = ".tflock"
 
 
-@dataclass(frozen=True)
-class StateRef:
-    """Identifies a state: (project, workspace, path inside the project)."""
+def partition_key(ref: CoreStateRef) -> str:
+    return f"PROJECT#{ref.sid}"
 
-    project: str
-    workspace: str = DEFAULT_WORKSPACE
+
+@dataclass(frozen=True)
+class StateRef(CoreStateRef):
+    """A state named by its S3 key."""
+
     path: str = DEFAULT_PATH
 
     @property
-    def sid(self) -> str:
-        return f"{self.project}#{self.workspace}#{self.path}"
-
-    @property
     def pk(self) -> str:
-        return f"PROJECT#{self.sid}"
+        return partition_key(self)
 
     @property
     def state_key(self) -> str:
@@ -70,5 +71,8 @@ def parse_lock_key(key: str) -> StateRef | None:
 
 
 def split_sid(sid: str) -> StateRef:
-    project, workspace, path = sid.split("#", 2)
-    return StateRef(project, workspace, path)
+    ref = split_core_sid(sid)
+    return StateRef(ref.project, ref.workspace, ref.path)
+
+
+__all__ = ["DEFAULT_PATH", "StateRef", "parse_key", "parse_lock_key", "partition_key", "split_sid"]

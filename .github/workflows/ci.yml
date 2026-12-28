@@ -30,6 +30,7 @@ jobs:
       - run: cd backend && ../.venv/bin/mypy src
       - run: cd aws/backend && ../../.venv/bin/mypy src
       - run: cd backend && ../.venv/bin/pytest --cov=terraformation_core
+      - run: make test-core
       - run: cd aws/backend && ../../.venv/bin/pytest --cov=terraformation --cov=terraformation_core
       - name: Contrato OpenAPI sincronizado
         run: |

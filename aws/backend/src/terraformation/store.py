@@ -2,28 +2,26 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from collections.abc import Iterator
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 import boto3
-from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.conditions import Attr, Key
 from botocore.exceptions import ClientError
 
-from terraformation.keys import StateRef
+from terraformation.keys import partition_key
 from terraformation_core.models import Instance, StateSummary
+from terraformation_core.names import StateRef
 from terraformation_core.parser import content_hash
+from terraformation_core.store import now_iso
 
 if TYPE_CHECKING:
     from mypy_boto3_dynamodb.service_resource import Table
 
 MAX_ATTRS_PER_RESOURCE = 250
 MAX_ATTR_VALUE = 1024
-
-
-def sort_value(last_modified: str, serial: int, version_id: str) -> str:
-    """Total order of versions: LastModified, serial, versionId."""
-    return f"{last_modified}#{serial:012d}#{version_id}"
+MAX_SCAN_PAGES = 20
 
 
 def ver_sk(last_modified: str, version_id: str) -> str:
@@ -47,10 +45,6 @@ def plain(value: Any) -> Any:
     if isinstance(value, list):
         return [plain(v) for v in value]
     return value
-
-
-def now_iso() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def build_update(
@@ -116,8 +110,9 @@ class Store:
 
     # ---- summary -------------------------------------------------------------------------
     def get_summary(self, ref: StateRef) -> dict[str, Any] | None:
-        r = self.table.get_item(Key={"PK": ref.pk, "SK": "SUMMARY"})
-        return r.get("Item")
+        r = self.table.get_item(Key={"PK": partition_key(ref), "SK": "SUMMARY"})
+        item = r.get("Item")
+        return plain(item) if item else None
 
     def promote_summary(
         self,
@@ -159,7 +154,7 @@ class Store:
         upd["ExpressionAttributeValues"][":sort"] = sort
         try:
             self.table.update_item(
-                Key={"PK": ref.pk, "SK": "SUMMARY"},
+                Key={"PK": partition_key(ref), "SK": "SUMMARY"},
                 ConditionExpression="attribute_not_exists(current_sort) OR current_sort <= :sort",
                 **upd,
             )
@@ -171,7 +166,7 @@ class Store:
 
     def mark_deleted(self, ref: StateRef, deleted_at: str) -> None:
         self.table.update_item(
-            Key={"PK": ref.pk, "SK": "SUMMARY"},
+            Key={"PK": partition_key(ref), "SK": "SUMMARY"},
             **build_update(
                 {
                     "project": ref.project,
@@ -206,30 +201,32 @@ class Store:
             upd = build_update(
                 base, remove=("GSI2PK", "GSI2SK", "lock_id", "lock_who", "lock_operation", "lock_created")
             )
-        self.table.update_item(Key={"PK": ref.pk, "SK": "SUMMARY"}, **upd)
+        self.table.update_item(Key={"PK": partition_key(ref), "SK": "SUMMARY"}, **upd)
 
     # ---- versions ------------------------------------------------------------------------
     def list_versions(self, ref: StateRef) -> list[dict[str, Any]]:
         """All history entries ordered oldest to newest."""
         items = self._query_all(
-            KeyConditionExpression=Key("PK").eq(ref.pk) & Key("SK").begins_with("VERSION#")
+            KeyConditionExpression=Key("PK").eq(partition_key(ref)) & Key("SK").begins_with("VERSION#")
         )
         items.sort(key=lambda i: i["sort"])
-        return items
+        return plain(items)  # type: ignore[no-any-return]
 
     def get_version(self, ref: StateRef, last_modified: str, version_id: str) -> dict[str, Any] | None:
-        return self.table.get_item(Key={"PK": ref.pk, "SK": ver_sk(last_modified, version_id)}).get("Item")
+        r = self.table.get_item(Key={"PK": partition_key(ref), "SK": ver_sk(last_modified, version_id)})
+        item = r.get("Item")
+        return plain(item) if item else None
 
     def version_exists(self, ref: StateRef, last_modified: str, version_id: str) -> bool:
         r = self.table.get_item(
-            Key={"PK": ref.pk, "SK": ver_sk(last_modified, version_id)}, ProjectionExpression="PK"
+            Key={"PK": partition_key(ref), "SK": ver_sk(last_modified, version_id)}, ProjectionExpression="PK"
         )
         return "Item" in r
 
     def put_version(self, ref: StateRef, item: dict[str, Any]) -> bool:
         """Transaction: version item (idempotent) + counters. ``False`` if it already existed."""
         lm = item["last_modified"]
-        full = {"PK": ref.pk, "SK": ver_sk(lm, item["version_id"]), **item}
+        full = {"PK": partition_key(ref), "SK": ver_sk(lm, item["version_id"]), **item}
         day = day_of(lm)
         ops = [
             {
@@ -240,7 +237,7 @@ class Store:
             },
             {
                 "Update": {
-                    "Key": {"PK": ref.pk, "SK": "SUMMARY"},
+                    "Key": {"PK": partition_key(ref), "SK": "SUMMARY"},
                     **build_update(
                         {"project": ref.project, "workspace": ref.workspace, "path": ref.path},
                         add={"version_count": 1},
@@ -264,7 +261,7 @@ class Store:
         return [
             {
                 "Update": {
-                    "Key": {"PK": ref.pk, "SK": f"ACT#{day}"},
+                    "Key": {"PK": partition_key(ref), "SK": f"ACT#{day}"},
                     **upd,
                 }
             },
@@ -276,17 +273,20 @@ class Store:
             },
         ]
 
-    def update_changes(self, ref: StateRef, sk: str, added: int, removed: int, modified: int) -> None:
+    def update_changes(
+        self, ref: StateRef, version: dict[str, Any], added: int, removed: int, modified: int
+    ) -> None:
         self.table.update_item(
-            Key={"PK": ref.pk, "SK": sk},
+            Key={"PK": partition_key(ref), "SK": ver_sk(version["last_modified"], version["version_id"])},
             ConditionExpression="attribute_exists(PK)",
             **build_update({"added": added, "removed": removed, "modified": modified}),
         )
 
-    def delete_item(self, ref: StateRef, sk: str) -> None:
-        self.table.delete_item(Key={"PK": ref.pk, "SK": sk})
+    def delete_version(self, ref: StateRef, version: dict[str, Any]) -> None:
+        sk = ver_sk(version["last_modified"], version["version_id"])
+        self.table.delete_item(Key={"PK": partition_key(ref), "SK": sk})
         self.table.update_item(
-            Key={"PK": ref.pk, "SK": "SUMMARY"},
+            Key={"PK": partition_key(ref), "SK": "SUMMARY"},
             **build_update({}, add={"version_count": -1}),
         )
 
@@ -296,7 +296,7 @@ class Store:
         existing = {
             i["SK"]: i.get("content_hash")
             for i in self._query_all(
-                KeyConditionExpression=Key("PK").eq(ref.pk) & Key("SK").begins_with("RES#"),
+                KeyConditionExpression=Key("PK").eq(partition_key(ref)) & Key("SK").begins_with("RES#"),
                 ProjectionExpression="SK, content_hash",
             )
         }
@@ -305,7 +305,7 @@ class Store:
             sk = f"RES#{inst.address}"
             attrs = {k: v[:MAX_ATTR_VALUE] for k, v in list(inst.attributes.items())[:MAX_ATTRS_PER_RESOURCE]}
             wanted[sk] = {
-                "PK": ref.pk,
+                "PK": partition_key(ref),
                 "SK": sk,
                 "project": ref.project,
                 "workspace": ref.workspace,
@@ -332,14 +332,14 @@ class Store:
                     bw.put_item(Item=item)
                     writes += 1
             for sk in existing.keys() - wanted.keys():
-                bw.delete_item(Key={"PK": ref.pk, "SK": sk})
+                bw.delete_item(Key={"PK": partition_key(ref), "SK": sk})
                 deletes += 1
         return writes, deletes
 
     def list_resources(self, ref: StateRef) -> list[dict[str, Any]]:
         """Resources of the current version (``RES#`` items), as stored."""
         return self._query_all(
-            KeyConditionExpression=Key("PK").eq(ref.pk) & Key("SK").begins_with("RES#"),
+            KeyConditionExpression=Key("PK").eq(partition_key(ref)) & Key("SK").begins_with("RES#"),
         )
 
     def clear_resources(self, ref: StateRef) -> int:
@@ -347,12 +347,14 @@ class Store:
 
     # ---- locks ---------------------------------------------------------------------------
     def list_locks(self, ref: StateRef) -> list[dict[str, Any]]:
-        items = self._query_all(KeyConditionExpression=Key("PK").eq(ref.pk) & Key("SK").begins_with("LOCK#2"))
+        items = self._query_all(
+            KeyConditionExpression=Key("PK").eq(partition_key(ref)) & Key("SK").begins_with("LOCK#2")
+        )
         items.sort(key=lambda i: i["SK"])
-        return items
+        return plain(items)  # type: ignore[no-any-return]
 
     def put_lock_history(self, ref: StateRef, item: dict[str, Any]) -> bool:
-        full = {"PK": ref.pk, "SK": lock_sk(item["acquired_s3"], item["version_id"]), **item}
+        full = {"PK": partition_key(ref), "SK": lock_sk(item["acquired_s3"], item["version_id"]), **item}
         ops = [
             {"Put": {"Item": full, "ConditionExpression": "attribute_not_exists(PK)"}},
             *self._activity_ops(ref, day_of(item["acquired_s3"]), "locks"),
@@ -365,14 +367,22 @@ class Store:
             raise
         return True
 
-    def update_lock_release(self, ref: StateRef, sk: str, released_at: str, duration_s: int) -> None:
+    def update_lock_release(
+        self, ref: StateRef, lock: dict[str, Any], released_at: str, duration_s: int
+    ) -> None:
         self.table.update_item(
-            Key={"PK": ref.pk, "SK": sk},
+            Key={"PK": partition_key(ref), "SK": lock_sk(lock["acquired_s3"], lock["version_id"])},
             **build_update({"released_at": released_at, "duration_s": duration_s}),
         )
 
+    def get_lock_current(self, ref: StateRef) -> dict[str, Any] | None:
+        r = self.table.get_item(Key={"PK": partition_key(ref), "SK": "LOCK#CURRENT"})
+        item = r.get("Item")
+        return plain(item) if item else None
+
     def put_lock_current(self, ref: StateRef, item: dict[str, Any]) -> None:
-        self.table.put_item(Item={"PK": ref.pk, "SK": "LOCK#CURRENT", **item})
+        fields = {k: v for k, v in item.items() if k not in {"PK", "SK"}}
+        self.table.put_item(Item={"PK": partition_key(ref), "SK": "LOCK#CURRENT", **fields})
 
     # ---- lineage / plans -----------------------------------------------------------------
     def link_lineage(self, ref: StateRef, lineage: str) -> None:
@@ -386,3 +396,78 @@ class Store:
                     "path": ref.path,
                 }
             )
+
+    # ---- reads of the API ----------------------------------------------------------------
+    def summaries(self) -> list[dict[str, Any]]:
+        """All summaries, newest first (GSI1)."""
+        items = self._query_all(
+            IndexName="GSI1",
+            KeyConditionExpression=Key("GSI1PK").eq("SUMMARY"),
+            ScanIndexForward=False,
+        )
+        return plain(items)  # type: ignore[no-any-return]
+
+    def locked_summaries(self) -> list[dict[str, Any]]:
+        r = self.table.query(IndexName="GSI2", KeyConditionExpression=Key("GSI2PK").eq("LOCKED"))
+        return plain(r["Items"])  # type: ignore[no-any-return]
+
+    def state_activity(self, ref: StateRef, first_day: str, last_day: str) -> dict[str, int]:
+        r = self.table.query(
+            KeyConditionExpression=Key("PK").eq(partition_key(ref))
+            & Key("SK").between(f"ACT#{first_day}", f"ACT#{last_day}~")
+        )
+        return {str(i["SK"])[4:]: int(plain(i.get("versions", 0))) for i in r["Items"]}
+
+    def activity(self, first_day: str, last_day: str) -> dict[str, dict[str, Any]]:
+        r = self.table.query(
+            KeyConditionExpression=Key("PK").eq("ACTIVITY")
+            & Key("SK").between(f"DAY#{first_day}", f"DAY#{last_day}")
+        )
+        return {i["SK"][4:]: i for i in plain(r["Items"])}
+
+    def search_pages(
+        self,
+        *,
+        type: str | None,
+        name: str | None,
+        project: str | None,
+        workspace: str | None,
+        path: str | None,
+        start: dict[str, Any] | None,
+    ) -> Iterator[tuple[list[dict[str, Any]], dict[str, Any] | None]]:
+        """``type`` uses GSI1, ``name`` GSI2, a full state queries by key; otherwise a bounded Scan."""
+        kwargs: dict[str, Any] = {}
+        sid_prefix = ""
+        if project:
+            sid_prefix = f"{project}#{workspace}#" if workspace else f"{project}#"
+            if workspace and path:
+                sid_prefix += f"{path}#"
+        op = "query"
+        if type:
+            kwargs = {"IndexName": "GSI1", "KeyConditionExpression": Key("GSI1PK").eq(f"RTYPE#{type}")}
+            if sid_prefix:
+                kwargs["KeyConditionExpression"] &= Key("GSI1SK").begins_with(sid_prefix)
+        elif name:
+            kwargs = {"IndexName": "GSI2", "KeyConditionExpression": Key("GSI2PK").eq(f"RNAME#{name}")}
+            if sid_prefix:
+                kwargs["KeyConditionExpression"] &= Key("GSI2SK").begins_with(sid_prefix)
+        elif project and workspace and path:
+            pk = partition_key(StateRef(project, workspace, path))
+            kwargs = {"KeyConditionExpression": Key("PK").eq(pk) & Key("SK").begins_with("RES#")}
+        else:
+            flt: Any = Attr("SK").begins_with("RES#")
+            if project:
+                flt &= Attr("project").eq(project)
+            kwargs = {"FilterExpression": flt}
+            op = "scan"
+        pages = 0
+        last_key = start
+        while True:
+            if last_key:
+                kwargs["ExclusiveStartKey"] = last_key
+            r = getattr(self.table, op)(**kwargs)
+            pages += 1
+            last_key = r.get("LastEvaluatedKey")
+            yield plain(r["Items"]), last_key
+            if last_key is None or (op == "scan" and pages >= MAX_SCAN_PAGES):
+                return
