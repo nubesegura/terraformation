@@ -135,3 +135,17 @@ def test_project_graph_links_lambda_reference_across_states():
         ("edge::aws_lambda_permission.p", "svc::aws_lambda_function.fn", "cross_state")
     ]
     assert {n.state_path for n in g.nodes} == {"edge", "svc"}
+
+
+def test_a_hidden_value_draws_no_edge():
+    aws = 'provider["registry.terraform.io/hashicorp/aws"]'
+    resources = [
+        {"type": rtype, "name": "n", "provider": aws, "instances": [{"attributes": attributes}]}
+        for rtype, attributes in (
+            ("aws_sns_topic", {"arn": TOPIC_ARN}),
+            ("aws_sqs_queue", {"topic": TOPIC_ARN}),  # the visible copy draws the only edge
+            ("kubernetes_secret", {"data": {"a": TOPIC_ARN}}),
+        )
+    ]
+    edges = build_graph(parse_state({"version": 4, "resources": resources})).edges
+    assert [e.source for e in edges] == ["aws_sqs_queue.n"]

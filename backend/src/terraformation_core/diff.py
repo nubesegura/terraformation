@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import difflib
 
+from terraformation_core.masking import MASK
 from terraformation_core.models import (
     AttrChange,
     DiffCounts,
     Instance,
+    Output,
     OutputChange,
     ParsedState,
     ResourceChange,
@@ -15,6 +17,7 @@ from terraformation_core.models import (
     StateDiff,
     StateInfo,
 )
+from terraformation_core.parser import MAX_VALUE_LEN
 
 MAX_ATTRS_LISTED = 200
 
@@ -33,6 +36,17 @@ def _change(inst: Instance) -> ResourceChange:
     )
 
 
+def _hidden_changed(old: Instance, new: Instance, listed: set[str]) -> bool:
+    """A masked value changed, other than under a key already listed as a change."""
+    before, after = old.hidden_digests, new.hidden_digests
+    for key in before.keys() | after.keys():
+        parts = key.split(".")
+        shown = any(".".join(parts[:i]) in listed for i in range(1, len(parts) + 1))
+        if not shown and before.get(key) != after.get(key):
+            return True
+    return False
+
+
 def diff_resource(old: Instance, new: Instance, from_label: str, to_label: str) -> ResourceModified | None:
     changes: list[AttrChange] = []
     for key in sorted(set(old.attributes) | set(new.attributes)):
@@ -43,6 +57,7 @@ def diff_resource(old: Instance, new: Instance, from_label: str, to_label: str) 
         changes.append(AttrChange(key=key, kind=kind, old=a, new=b))
     deps_changed = old.dependencies != new.dependencies
     sens = bool(old.raw_digest) and old.raw_digest != new.raw_digest and not changes
+    sens = sens or _hidden_changed(old, new, {c.key for c in changes})
     if not changes and not deps_changed and not sens and old.status == new.status:
         return None
     unified = "".join(
@@ -113,6 +128,13 @@ def diff_states(
     )
 
 
+def _output_changed(old: Output, new: Output) -> bool:
+    if old.value != new.value or old.sensitive != new.sensitive:
+        return True
+    unseen = MASK in new.value or len(new.value) >= MAX_VALUE_LEN  # hidden, or maybe past the cut
+    return unseen and old.raw_digest != new.raw_digest
+
+
 def _diff_outputs(old: ParsedState, new: ParsedState) -> list[OutputChange]:
     o = {x.name: x for x in old.outputs}
     n = {x.name: x for x in new.outputs}
@@ -123,7 +145,7 @@ def _diff_outputs(old: ParsedState, new: ParsedState) -> list[OutputChange]:
             out.append(OutputChange(name=name, kind="added", new=b.value))
         elif b is None and a is not None:
             out.append(OutputChange(name=name, kind="removed", old=a.value))
-        elif a is not None and b is not None and (a.value != b.value or a.sensitive != b.sensitive):
+        elif a is not None and b is not None and _output_changed(a, b):
             out.append(OutputChange(name=name, kind="changed", old=a.value, new=b.value))
     return out
 

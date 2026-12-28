@@ -12,6 +12,8 @@ class Output(BaseModel):
     sensitive: bool = False
     type: str = ""
     value: str = ""
+    # In memory only, as in ``Instance``.
+    raw_digest: str = Field(default="", exclude=True, repr=False)
 
 
 class Instance(BaseModel):
@@ -33,6 +35,7 @@ class Instance(BaseModel):
     dependencies: list[str] = Field(default_factory=list)
     # In memory only: detects changes in masked values. Never persisted.
     raw_digest: str = Field(default="", exclude=True, repr=False)
+    hidden_digests: dict[str, str] = Field(default_factory=dict, exclude=True, repr=False)
 
     @property
     def module_base(self) -> str:
