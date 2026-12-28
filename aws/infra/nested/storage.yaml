@@ -72,12 +72,6 @@ Resources:
         PointInTimeRecoveryEnabled: !If [EnablePitr, true, false]
       DeletionProtectionEnabled: !If [EnablePitr, true, false]
     Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_119
-            comment: The AWS managed key is used to avoid the cost of a KMS CMK
-          - id: CKV_AWS_28
-            comment: PITR is optional (PointInTimeRecovery parameter) to keep cost minimal; the history can be rebuilt from S3
       guard:
         SuppressedRules:
           - DYNAMODB_TABLE_ENCRYPTED_KMS
@@ -88,11 +82,6 @@ Resources:
       QueueName: !Sub "${AppName}-${Environment}-dlq"
       MessageRetentionPeriod: !Ref DlqRetentionSeconds
       SqsManagedSseEnabled: true
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_27
-            comment: SSE-SQS (AWS managed key) avoids the KMS cost
 
   DeadLetterQueueAlarm:
     Type: AWS::CloudWatch::Alarm

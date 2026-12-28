@@ -19,51 +19,39 @@ jobs:
     name: Backend (ruff, mypy, pytest)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
-      - name: Entorno Python 3.13
-        run: |
-          uv venv --python 3.13 .venv
-          uv pip install --python .venv/bin/python -e backend -e "aws/backend[dev]"
-      - run: .venv/bin/ruff check backend aws/backend scripts aws/scripts
-      - run: .venv/bin/ruff format --check backend aws/backend scripts aws/scripts
-      - run: cd backend && ../.venv/bin/mypy src
-      - run: cd aws/backend && ../../.venv/bin/mypy src
-      - run: cd backend && ../.venv/bin/pytest --cov=terraformation_core
-      - run: make test-core
-      - run: cd aws/backend && ../../.venv/bin/pytest --cov=terraformation --cov=terraformation_core
-      - name: Contrato OpenAPI sincronizado
-        run: |
-          .venv/bin/python scripts/export_openapi.py --check
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - name: Backend checks
+        run: bash scripts/ci_local.sh backend
 
   infra:
-    name: Plantillas (cfn-lint, sam validate, checkov, cfn-guard)
+    name: Plantillas (cfn-lint, sam validate, cfn-guard)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
-      - name: Herramientas
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - name: Install cfn-guard
         run: |
-          uv venv --python 3.13 .venv
-          uv pip install --python .venv/bin/python cfn-lint checkov aws-sam-cli
-          curl -sSL -o guard.tgz https://github.com/aws-cloudformation/cloudformation-guard/releases/download/3.2.1/cfn-guard-v3-ubuntu-latest.tar.gz
-          tar xzf guard.tgz && sudo mv cfn-guard-v3-ubuntu-latest/cfn-guard /usr/local/bin/
-      - run: make cfn-lint
-      - run: make sam-validate
-      - run: make aws-map-check
-      - run: make checkov
-      - run: make guard
+          . scripts/ci/versions.env
+          curl -sSfL -o "$RUNNER_TEMP/guard.tgz" "https://github.com/aws-cloudformation/cloudformation-guard/releases/download/$CFN_GUARD_VERSION/cfn-guard-v3-ubuntu-latest.tar.gz"
+          echo "$CFN_GUARD_SHA256  $RUNNER_TEMP/guard.tgz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/guard.tgz" -C "$RUNNER_TEMP"
+          sudo mv "$RUNNER_TEMP/cfn-guard-v3-ubuntu-latest/cfn-guard" /usr/local/bin/
+      - name: Template checks
+        run: bash scripts/ci_local.sh infra
 
   frontend:
     name: Frontend (flutter analyze, test, build)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Read tool versions
+        id: versions
+        run: grep '^FLUTTER_VERSION=' scripts/ci/versions.env >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
+          flutter-version: ${{ steps.versions.outputs.FLUTTER_VERSION }}
           cache: true
-      - run: cd frontend && flutter pub get
-      - run: cd frontend && flutter analyze
-      - run: cd frontend && flutter test
-      - run: cd frontend && flutter build web --release --no-web-resources-cdn
+      - name: Frontend checks
+        run: bash scripts/ci_local.sh frontend

@@ -197,7 +197,11 @@ Si haces un backfill grande, usa temporalmente `TableBillingMode=PAY_PER_REQUEST
 * Cuenta de AWS y permisos para CloudFormation/IAM/Lambda/DynamoDB/SQS/EventBridge/Cognito/CloudFront/S3.
 * **Bucket de states existente** con **versionado habilitado** (no lo administra este proyecto).
 * Terraform ≥ 1.10 con `use_lockfile = true` (para los `.tflock`).
-* **Un bucket S3 para artefactos** de `sam package` (en la misma región; se crea solo si no existe).
+* **Un bucket S3 para artefactos** de `sam package` (en la misma región).
+
+> **Sin una línea base de cuenta** (sin bucket de artefactos ni EventBridge activado en el bucket de states), activa las
+> dos opciones, apagadas por defecto: `CREATE_ARTIFACT_BUCKET=true` (crea el bucket de artefactos) y
+> `MANAGE_NOTIFICATIONS=true` (activa EventBridge en el bucket de states, conservando sus notificaciones).
 * Herramientas locales: AWS CLI v2, `make`, [`uv`](https://docs.astral.sh/uv/) (Python 3.13), Flutter (stable), `jq` (solo activación manual).
 * Desplegar el stack **en la misma región del bucket de states** (EventBridge entrega los eventos en esa región; una regla del stack lo verifica).
 
@@ -214,9 +218,9 @@ make check
 
 # 1) Variables (ajusta a tu caso; usa PROFILE=<perfil> si usas perfiles de AWS CLI)
 export STATE_BUCKET=<bucket-de-states>
-# ARTIFACT_BUCKET es opcional: si se omite, se deriva del estándar de nombres
-# (bckt-<region>-terraformation-artifacts-<cuenta>-<env>) y `make deploy` lo crea si no existe.
-# Si lo indicas, el bucket es externo: solo se usa, nunca se crea ni se reconfigura.
+# Bucket de artefactos existente: solo se usa, nunca se crea ni se reconfigura. Sin él, `make deploy` se detiene salvo
+# con CREATE_ARTIFACT_BUCKET=true (bckt-<region>-terraformation-artifacts-<cuenta>-<env>, se crea si no existe).
+export ARTIFACT_BUCKET=<bucket-de-artefactos>   # no la definas si usas CREATE_ARTIFACT_BUCKET=true
 export REGION=<region-del-bucket>
 export ENV=dev
 
@@ -227,8 +231,8 @@ make changeset ENV=$ENV REGION=$REGION STATE_BUCKET=$STATE_BUCKET
 make deploy ENV=$ENV REGION=$REGION STATE_BUCKET=$STATE_BUCKET
 #   Con parámetros extra, por ejemplo:
 #   make deploy ... EXTRA_PARAMS="LockAlertMinutes=45 EnablePlansApi=true EnableXRay=true"
-#   Cuentas compartidas (el dueño del bucket ya habilitó EventBridge, se exige una política boundary de IAM):
-#   make deploy ... MANAGE_NOTIFICATIONS=false BOUNDARY_POLICY_NAME=<nombre-politica-boundary> ARTIFACT_BUCKET=<bucket>
+#   Sin línea base: make deploy ... CREATE_ARTIFACT_BUCKET=true MANAGE_NOTIFICATIONS=true
+#   Si se exige una política boundary de IAM: make deploy ... BOUNDARY_POLICY_NAME=<nombre-politica-boundary>
 #   (el ARN del boundary se deriva de la cuenta; los tags del stack los pone el Makefile: TEAM_OWNER, REPO_NAME)
 
 # 4) Crear tu usuario de Cognito (no hay auto-registro; recibirás una contraseña temporal por email)
@@ -247,11 +251,13 @@ La URL del frontend aparece en el output `WebUrl` del stack (`aws cloudformation
 
 `PutBucketNotificationConfiguration` **reemplaza toda** la configuración de notificaciones del bucket. Por eso:
 
-* **Automático (por defecto, `ManageBucketNotifications=true`)**: un custom resource lee la configuración actual
+* **Automático (`ManageBucketNotifications=true`, `MANAGE_NOTIFICATIONS=true`)**: un custom resource lee la configuración actual
   (SNS/SQS/Lambda existentes), la reenvía **íntegra** y agrega únicamente `EventBridgeConfiguration`.
   Permisos del custom resource: solo `s3:GetBucketNotification` y `s3:PutBucketNotification`.
   Al borrar el stack **no** desactiva EventBridge (otros consumidores podrían depender de él) salvo `DisableNotificationsOnDelete=true`.
-* **Manual (`ManageBucketNotifications=false`)**: el stack no toca el bucket. Activa EventBridge tú mismo:
+  **Aviso:** con `DisableNotificationsOnDelete=true`, apagar la opción también desactiva EventBridge. Primero despliega con
+  `MANAGE_NOTIFICATIONS=true EXTRA_PARAMS=DisableNotificationsOnDelete=false` y después apaga la opción.
+* **Manual (por defecto, `ManageBucketNotifications=false`)**: el stack no toca el bucket. Activa EventBridge tú mismo:
 
   ```bash
   make enable-eventbridge-manual STATE_BUCKET=<bucket> REGION=<region>            # dry-run: muestra qué se enviaría
@@ -342,7 +348,7 @@ Los principales (lista completa en [`aws/infra/template.yaml`](../aws/infra/temp
 |---|---|---|
 | `AppName`, `Environment` | `terraformation`, `dev` | Prefijo/entorno de los recursos |
 | `StateBucketName` / `StateBucketRegion` | — | Bucket de states y su región (debe coincidir con la del stack) |
-| `ManageBucketNotifications` | `true` | `false` = activar EventBridge manualmente |
+| `ManageBucketNotifications` | `false` | `true` = el stack activa EventBridge; `false` = actívalo manualmente |
 | `TableBillingMode` | `PROVISIONED` | `PAY_PER_REQUEST` para on-demand |
 | `LockAlertMinutes` | `30` | Umbral de alerta de locks activos |
 | `ReconcileSchedule` | `rate(7 days)` | Frecuencia de la reconciliación |
@@ -378,7 +384,7 @@ Logs estructurados (JSON) en CloudWatch: `/aws/lambda/<app>-<env>-{ingest,locks,
 * **Cifrado**: claves administradas por AWS (DynamoDB, SQS-SSE, S3 SSE-S3) — sin costo de KMS.
 * **API**: Cognito + authorizer JWT nativo, CORS restringido al dominio de CloudFront, throttling, sin docs públicas.
 * **Frontend**: bucket S3 privado + CloudFront con OAC, HTTPS obligatorio y cabeceras de seguridad (CSP, HSTS, `frame-ancestors 'none'`).
-* **Plantillas validadas** con `cfn-lint`, `checkov` (0 hallazgos; omisiones justificadas en `Metadata`) y reglas propias de `cfn-guard` (`aws/infra/guard`).
+* **Plantillas validadas** con `cfn-lint`, las reglas de Checkov de la organización (workflow `infra-scan`) y reglas propias de `cfn-guard` (`aws/infra/guard`).
 * Nada de credenciales, IDs de cuenta ni nombres reales de buckets en el repo (fixtures anonimizados).
 
 ---
@@ -387,7 +393,7 @@ Logs estructurados (JSON) en CloudWatch: `/aws/lambda/<app>-<env>-{ingest,locks,
 
 ```bash
 make install        # venv Python 3.13 + dependencias
-make check          # ruff, mypy, pytest (moto), tests del núcleo solo, OpenAPI sincronizado, cfn-lint, sam validate, mapa AWS, checkov
+make check          # ruff, mypy, pytest (moto), tests del núcleo solo, OpenAPI sincronizado, cfn-lint, sam validate, mapa AWS
 make test-core      # tests del núcleo con solo el núcleo instalado (sin librerías de nube)
 make openapi        # regenera docs/openapi.yaml tras cambiar la API
 make guard          # cfn-guard (requiere el binario)

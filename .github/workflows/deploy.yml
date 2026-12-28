@@ -36,7 +36,7 @@ jobs:
     env:
       ENVIRONMENT: ${{ inputs.environment }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Verify environment configuration
         # Values arrive through env (not interpolated into the script) and are validated before use.
         run: |
@@ -59,24 +59,29 @@ jobs:
           EXTRA_PARAMS: ${{ vars.EXTRA_PARAMS }}
           BOUNDARY_POLICY_NAME: ${{ vars.BOUNDARY_POLICY_NAME }}
           ROLE_ARN: ${{ secrets.ROLE_ARN }}
-      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
         with:
           role-to-assume: ${{ secrets.ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
-      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - name: Read tool versions
+        id: versions
+        run: grep -E '^[A-Z_]+=' scripts/ci/versions.env >> "$GITHUB_OUTPUT"
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: stable
+          flutter-version: ${{ steps.versions.outputs.FLUTTER_VERSION }}
           cache: true
-      - name: Entorno Python
+      - name: Python environment
         run: |
-          uv venv --python 3.13 .venv
-          uv pip install --python .venv/bin/python -e backend -e "aws/backend[dev]" aws-sam-cli
-      - name: Desplegar infraestructura
+          uv venv --python "${{ steps.versions.outputs.PYTHON_VERSION }}" .venv
+          uv pip install --python .venv/bin/python -e backend -e "aws/backend[dev]" "aws-sam-cli==${{ steps.versions.outputs.SAM_CLI_VERSION }}"
+      - name: Deploy the infrastructure
         # EXTRA_PARAMS is intentionally left unquoted (several Key=Value pairs); it was already validated above.
         # The EventBridge rules on the states bucket are owned by the bucket owner (add-ons), so the stack does not
-        # touch the bucket notifications here (ManageBucketNotifications=false). The IAM boundary ARN is derived from
-        # the caller account in the Makefile from the repository variable BOUNDARY_POLICY_NAME (environment variable).
+        # touch the bucket notifications here (ManageBucketNotifications=false). No bucket is created either: without
+        # the ARTIFACT_BUCKET variable the deployment stops. The IAM boundary ARN is derived from the caller account in
+        # the Makefile from the repository variable BOUNDARY_POLICY_NAME (environment variable).
         run: |
           make deploy ENV="$ENVIRONMENT" REGION="$AWS_REGION" MANAGE_NOTIFICATIONS=false \
             BOUNDARY_POLICY_NAME="$BOUNDARY_POLICY_NAME" \
@@ -87,7 +92,7 @@ jobs:
           STATE_BUCKET: ${{ vars.STATE_BUCKET }}
           ARTIFACT_BUCKET: ${{ vars.ARTIFACT_BUCKET }}
           EXTRA_PARAMS: ${{ vars.EXTRA_PARAMS }}
-      - name: Publicar frontend
+      - name: Publish the frontend
         run: make web-deploy ENV="$ENVIRONMENT" REGION="$AWS_REGION"
         env:
           AWS_REGION: ${{ vars.AWS_REGION }}
