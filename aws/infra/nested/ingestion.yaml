@@ -52,10 +52,6 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/${AppName}-${Environment}-ingest"
       RetentionInDays: !Ref LogRetentionDays
     Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_158
-            comment: Encrypted with the key managed by the CloudWatch Logs service; avoids the cost of a KMS CMK
       guard:
         SuppressedRules:
           - CLOUDWATCH_LOG_GROUP_ENCRYPTED
@@ -65,10 +61,6 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/${AppName}-${Environment}-locks"
       RetentionInDays: !Ref LogRetentionDays
     Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_158
-            comment: Encrypted with the key managed by the CloudWatch Logs service; avoids the cost of a KMS CMK
       guard:
         SuppressedRules:
           - CLOUDWATCH_LOG_GROUP_ENCRYPTED
@@ -78,10 +70,6 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/${AppName}-${Environment}-backfill"
       RetentionInDays: !Ref LogRetentionDays
     Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_158
-            comment: Encrypted with the key managed by the CloudWatch Logs service; avoids the cost of a KMS CMK
       guard:
         SuppressedRules:
           - CLOUDWATCH_LOG_GROUP_ENCRYPTED
@@ -91,10 +79,6 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/${AppName}-${Environment}-reconcile"
       RetentionInDays: !Ref LogRetentionDays
     Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_158
-            comment: Encrypted with the key managed by the CloudWatch Logs service; avoids the cost of a KMS CMK
       guard:
         SuppressedRules:
           - CLOUDWATCH_LOG_GROUP_ENCRYPTED
@@ -104,10 +88,6 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/${AppName}-${Environment}-bucket-notifications"
       RetentionInDays: !Ref LogRetentionDays
     Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_158
-            comment: Encrypted with the key managed by the CloudWatch Logs service; avoids the cost of a KMS CMK
       guard:
         SuppressedRules:
           - CLOUDWATCH_LOG_GROUP_ENCRYPTED
@@ -145,13 +125,6 @@ Resources:
                 - XRayOn
                 - { Effect: Allow, Action: [xray:PutTraceSegments, xray:PutTelemetryRecords], Resource: "*" }
                 - !Ref AWS::NoValue
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_290
-            comment: xray:Put* does not support resource-level restriction
-          - id: CKV_AWS_355
-            comment: xray:Put* requires Resource "*" (only if EnableXRay=true)
 
   LockRole:
     Type: AWS::IAM::Role
@@ -185,13 +158,6 @@ Resources:
                 - XRayOn
                 - { Effect: Allow, Action: [xray:PutTraceSegments, xray:PutTelemetryRecords], Resource: "*" }
                 - !Ref AWS::NoValue
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_290
-            comment: xray:Put* does not support resource-level restriction
-          - id: CKV_AWS_355
-            comment: xray:Put* requires Resource "*" (only if EnableXRay=true)
 
   BackfillRole:
     Type: AWS::IAM::Role
@@ -228,13 +194,6 @@ Resources:
                 - XRayOn
                 - { Effect: Allow, Action: [xray:PutTraceSegments, xray:PutTelemetryRecords], Resource: "*" }
                 - !Ref AWS::NoValue
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_290
-            comment: xray:Put* does not support resource-level restriction
-          - id: CKV_AWS_355
-            comment: xray:Put* requires Resource "*" (only if EnableXRay=true)
 
   ReconcileRole:
     Type: AWS::IAM::Role
@@ -271,13 +230,6 @@ Resources:
                 - XRayOn
                 - { Effect: Allow, Action: [xray:PutTraceSegments, xray:PutTelemetryRecords], Resource: "*" }
                 - !Ref AWS::NoValue
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_290
-            comment: xray:Put* does not support resource-level restriction
-          - id: CKV_AWS_355
-            comment: xray:Put* requires Resource "*" (only if EnableXRay=true)
 
   NotificationsRole:
     Type: AWS::IAM::Role
@@ -319,17 +271,6 @@ Resources:
         MaximumEventAgeInSeconds: 21600
         DestinationConfig:
           OnFailure: { Type: SQS, Destination: !Ref DlqArn }
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_116
-            comment: The DLQ is configured via EventInvokeConfig (OnFailure) and on the EventBridge target
-          - id: CKV_AWS_117
-            comment: The function does not need a VPC; it only accesses public AWS services
-          - id: CKV_AWS_173
-            comment: Environment variables hold no secrets
-          - id: CKV_AWS_115
-            comment: Reserved concurrency is optional via parameter (new accounts cannot reserve)
 
   LockFunction:
     Type: AWS::Serverless::Function
@@ -349,17 +290,6 @@ Resources:
         MaximumEventAgeInSeconds: 21600
         DestinationConfig:
           OnFailure: { Type: SQS, Destination: !Ref DlqArn }
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_116
-            comment: The DLQ is configured via EventInvokeConfig (OnFailure) and on the EventBridge target
-          - id: CKV_AWS_117
-            comment: The function does not need a VPC
-          - id: CKV_AWS_173
-            comment: Environment variables hold no secrets
-          - id: CKV_AWS_115
-            comment: No reserved concurrency so the account's unreserved minimum is not consumed
 
   BackfillFunction:
     Type: AWS::Serverless::Function
@@ -377,17 +307,6 @@ Resources:
         MaximumRetryAttempts: 0
         DestinationConfig:
           OnFailure: { Type: SQS, Destination: !Ref DlqArn }
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_116
-            comment: DLQ via EventInvokeConfig (OnFailure)
-          - id: CKV_AWS_117
-            comment: The function does not need a VPC
-          - id: CKV_AWS_173
-            comment: Environment variables hold no secrets
-          - id: CKV_AWS_115
-            comment: One-off function; no reserved concurrency
 
   ReconcileFunction:
     Type: AWS::Serverless::Function
@@ -405,17 +324,6 @@ Resources:
         MaximumRetryAttempts: 0
         DestinationConfig:
           OnFailure: { Type: SQS, Destination: !Ref DlqArn }
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_116
-            comment: DLQ via EventInvokeConfig (OnFailure)
-          - id: CKV_AWS_117
-            comment: The function does not need a VPC
-          - id: CKV_AWS_173
-            comment: Environment variables hold no secrets
-          - id: CKV_AWS_115
-            comment: Weekly execution; no reserved concurrency
 
   # ------------------------------------------------------------------ EventBridge rules
   StateRule:
@@ -539,17 +447,6 @@ Resources:
       LoggingConfig:
         LogFormat: JSON
         LogGroup: !Ref NotificationsLogGroup
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_116
-            comment: One-shot custom resource; failures are reported to CloudFormation
-          - id: CKV_AWS_117
-            comment: No VPC
-          - id: CKV_AWS_173
-            comment: No secrets
-          - id: CKV_AWS_115
-            comment: One-off execution
 
   EnableEventBridge:
     Type: Custom::StateBucketEventBridge

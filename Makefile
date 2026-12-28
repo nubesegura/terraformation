@@ -2,6 +2,7 @@
 # No development target touches AWS. The targets in the "deployment" section are run by YOU.
 
 SHELL := /bin/bash
+include scripts/ci/versions.env
 VENV ?= .venv
 PY := $(VENV)/bin/python
 BIN := $(VENV)/bin
@@ -13,10 +14,11 @@ APP_NAME        ?= terraformation
 ENV             ?= dev
 REGION          ?= us-east-1
 STATE_BUCKET    ?=
-# Artifacts bucket: if not given, it is derived from the naming standard
-# bckt-<region>-<context>-artifacts-<account>-<env-type> and created if it does not exist.
-# If given, the bucket is externally owned: it is only used, never created or reconfigured.
+# Artifacts bucket. If given, it is externally owned: it is only used, never created or reconfigured.
+# If not given, the deployment stops unless CREATE_ARTIFACT_BUCKET=true, which derives the name from the standard
+# bckt-<region>-<context>-artifacts-<account>-<env-type> and creates it if it does not exist.
 ARTIFACT_BUCKET ?=
+CREATE_ARTIFACT_BUCKET ?= false
 CONTEXT         ?= terraformation
 ENV_TYPE        := $(ENV)
 AWS_PROFILE_ARG := $(if $(PROFILE),--profile $(PROFILE),)
@@ -24,9 +26,9 @@ STACK           ?= $(APP_NAME)-$(ENV)
 EXTRA_PARAMS    ?=
 # Key prefix inside the artifacts bucket (default: <app>/<env>/, e.g. terraformation/dev/).
 S3_PREFIX       ?= $(APP_NAME)/$(ENV)
-# ManageBucketNotifications: `true` (default, standalone use) lets the stack enable EventBridge on the states
-# bucket; use `false` when the bucket owner already enabled it (our accounts: the add-ons stack owns it).
-MANAGE_NOTIFICATIONS ?= true
+# ManageBucketNotifications: `false` (default) leaves the states bucket alone (its owner enables EventBridge);
+# `true` (standalone use) lets the stack enable it, keeping the existing notifications.
+MANAGE_NOTIFICATIONS ?= false
 # Optional IAM permissions boundary: name of a policy that exists in the target account. The ARN is derived from
 # the caller account, so no account ID is stored in the repository. Empty = no boundary.
 BOUNDARY_POLICY_NAME ?=
@@ -42,13 +44,14 @@ ARTIFACT_BUCKET_NAME = $(or $(ARTIFACT_BUCKET),bckt-$(subst -,,$(REGION))-$(CONT
 .DEFAULT_GOAL := help
 .PHONY: help
 help: ## Show this help
-	@grep -E '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-22s\033[0m %s\n",$$1,$$2}'
+	@grep -hE '^[a-zA-Z0-9_.-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-22s\033[0m %s\n",$$1,$$2}'
 
 # ----------------------------------------------------------------------------- development
 .PHONY: install
 install: ## Create the venv (Python 3.13) and install development dependencies
-	uv venv --python 3.13 $(VENV)
-	uv pip install --python $(PY) -e backend -e "aws/backend[dev]" cfn-lint checkov aws-sam-cli
+	uv venv --python $(PYTHON_VERSION) $(VENV)
+	uv pip install --python $(PY) -e backend -e "aws/backend[dev]" ruff==$(RUFF_VERSION) mypy==$(MYPY_VERSION) \
+	  cfn-lint==$(CFN_LINT_VERSION) aws-sam-cli==$(SAM_CLI_VERSION)
 
 .PHONY: lint
 lint: ## ruff (lint + format) and mypy
@@ -91,10 +94,6 @@ sam-validate: ## Validate the templates with SAM CLI (expands the Transform; doe
 	  AWS_DEFAULT_REGION=$(REGION) AWS_ACCESS_KEY_ID=x AWS_SECRET_ACCESS_KEY=x $(SAM) validate -t $$t || exit 1; \
 	done
 
-.PHONY: checkov
-checkov: ## Scan the templates with checkov (no external downloads)
-	$(BIN)/checkov -d aws/infra --framework cloudformation --compact --quiet --skip-download
-
 .PHONY: guard
 guard: ## Scan the templates with cfn-guard (requires the cfn-guard binary)
 	for f in aws/infra/nested/*.yaml; do cfn-guard validate -d $$f -r aws/infra/guard/terraformation.guard --show-summary fail || exit 1; done
@@ -107,8 +106,12 @@ web-test: ## flutter test
 web-build: ## Build Flutter web (local resources, no CDN)
 	cd frontend && $(FLUTTER) build web --release --no-web-resources-cdn
 
+.PHONY: ci
+ci: ## The CI jobs, as GitHub runs them
+	bash scripts/ci_local.sh
+
 .PHONY: check
-check: lint test test-core openapi cfn-lint sam-validate aws-map-check checkov ## Everything verifiable locally (backend + templates)
+check: lint test test-core openapi cfn-lint sam-validate aws-map-check ## Everything verifiable locally (backend + templates)
 	git diff --exit-code docs/openapi.yaml
 
 .PHONY: build-backend
@@ -124,8 +127,12 @@ require-deploy-vars:
 ensure-artifact-bucket: require-deploy-vars ## Create the artifacts bucket (name derived from the standard) if it does not exist
 	bash aws/scripts/ensure-artifact-bucket.sh $(ARTIFACT_BUCKET_NAME) $(REGION) $(ENV_TYPE) $(AWS_PROFILE_ARG)
 
+.PHONY: missing-artifact-bucket
+missing-artifact-bucket:
+	$(error Missing ARTIFACT_BUCKET=<bucket>. Set it, or set CREATE_ARTIFACT_BUCKET=true to create one)
+
 .PHONY: package
-package: $(if $(ARTIFACT_BUCKET),require-deploy-vars,ensure-artifact-bucket) build-backend ## Package and upload the code/nested templates to the artifacts bucket
+package: $(if $(ARTIFACT_BUCKET),require-deploy-vars,$(if $(filter true,$(CREATE_ARTIFACT_BUCKET)),ensure-artifact-bucket,missing-artifact-bucket)) build-backend ## Package and upload the code/nested templates to the artifacts bucket
 	$(SAM) package --template-file aws/infra/template.yaml \
 	  --s3-bucket $(ARTIFACT_BUCKET_NAME) --s3-prefix $(S3_PREFIX) \
 	  --output-template-file aws/infra/packaged-$(ENV).yaml --region $(REGION) $(AWS_PROFILE_ARG)

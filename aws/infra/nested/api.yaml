@@ -147,10 +147,6 @@ Resources:
       LogGroupName: !Sub "/aws/apigateway/${AppName}-${Environment}-http"
       RetentionInDays: !Ref LogRetentionDays
     Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_158
-            comment: Encrypted with the key managed by the CloudWatch Logs service; avoids the cost of a KMS CMK
       guard:
         SuppressedRules:
           - CLOUDWATCH_LOG_GROUP_ENCRYPTED
@@ -192,10 +188,6 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/${AppName}-${Environment}-api"
       RetentionInDays: !Ref LogRetentionDays
     Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_158
-            comment: Encrypted with the key managed by the CloudWatch Logs service; avoids the cost of a KMS CMK
       guard:
         SuppressedRules:
           - CLOUDWATCH_LOG_GROUP_ENCRYPTED
@@ -234,13 +226,6 @@ Resources:
                 - XRayOn
                 - { Effect: Allow, Action: [xray:PutTraceSegments, xray:PutTelemetryRecords], Resource: "*" }
                 - !Ref AWS::NoValue
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_290
-            comment: xray:Put* and bedrock:InvokeModel (configurable model) do not support a fixed ARN; only with the parameters enabled
-          - id: CKV_AWS_355
-            comment: Resource "*" only for X-Ray when EnableXRay=true
 
   ApiFunction:
     Type: AWS::Serverless::Function
@@ -268,17 +253,6 @@ Resources:
             ApiId: !Ref HttpApi
             Path: /api/{proxy+}
             Method: POST
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_116
-            comment: Synchronous function behind API Gateway; no DLQ
-          - id: CKV_AWS_117
-            comment: No VPC
-          - id: CKV_AWS_173
-            comment: Environment variables hold no secrets
-          - id: CKV_AWS_115
-            comment: The limit is enforced with API throttling
 
   # ------------------------------------------------------------------ Plan-writing Lambda (optional)
   PlansLogGroup:
@@ -288,10 +262,6 @@ Resources:
       LogGroupName: !Sub "/aws/lambda/${AppName}-${Environment}-plans"
       RetentionInDays: !Ref LogRetentionDays
     Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_158
-            comment: Encrypted with the key managed by the CloudWatch Logs service; avoids the cost of a KMS CMK
       guard:
         SuppressedRules:
           - CLOUDWATCH_LOG_GROUP_ENCRYPTED
@@ -320,13 +290,6 @@ Resources:
                 - XRayOn
                 - { Effect: Allow, Action: [xray:PutTraceSegments, xray:PutTelemetryRecords], Resource: "*" }
                 - !Ref AWS::NoValue
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_290
-            comment: xray:Put* does not support resource-level restriction
-          - id: CKV_AWS_355
-            comment: Resource "*" only for X-Ray when EnableXRay=true
 
   PlansFunction:
     Type: AWS::Serverless::Function
@@ -351,17 +314,6 @@ Resources:
             Auth:
               Authorizer: CognitoJwt
               AuthorizationScopes: [terraformation/plans.write]
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_116
-            comment: Synchronous function behind API Gateway
-          - id: CKV_AWS_117
-            comment: No VPC
-          - id: CKV_AWS_173
-            comment: No secrets
-          - id: CKV_AWS_115
-            comment: The limit is enforced with API throttling
 
 Outputs:
   ApiUrl: { Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com" }

@@ -35,14 +35,14 @@ Parameters:
     Description: Region of the states bucket. It must match the deployment region (EventBridge delivers in the bucket's region).
   ManageBucketNotifications:
     Type: String
-    Default: "true"
+    Default: "false"
     AllowedValues: ["true", "false"]
-    Description: "true = a custom resource enables EventBridge on the bucket preserving its configuration. false = manual activation (scripts/enable-eventbridge.sh)."
+    Description: "true = a custom resource enables EventBridge on the bucket preserving its configuration. false = manual activation (aws/scripts/enable-eventbridge.sh)."
   DisableNotificationsOnDelete:
     Type: String
     Default: "false"
     AllowedValues: ["true", "false"]
-    Description: When the stack is deleted, disable EventBridge on the bucket (by default it is left as is).
+    Description: "Disable EventBridge on the bucket when the stack is deleted, or when an update turns ManageBucketNotifications off (by default it is left as is)."
   LogRetentionDays:
     Type: Number
     Default: 14

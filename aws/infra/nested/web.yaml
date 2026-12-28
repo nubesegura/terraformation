@@ -29,11 +29,6 @@ Resources:
           - Id: expire-noncurrent
             Status: Enabled
             NoncurrentVersionExpiration: { NoncurrentDays: 14 }
-    Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_18
-            comment: Bucket of the frontend's public static assets; access is audited in CloudFront
 
   SiteBucketPolicy:
     Type: AWS::S3::BucketPolicy
@@ -115,18 +110,6 @@ Resources:
           - { ErrorCode: 403, ResponseCode: 200, ResponsePagePath: /index.html, ErrorCachingMinTTL: 10 }
           - { ErrorCode: 404, ResponseCode: 200, ResponsePagePath: /index.html, ErrorCachingMinTTL: 10 }
     Metadata:
-      checkov:
-        skip:
-          - id: CKV_AWS_86
-            comment: CloudFront access logs disabled to avoid cost; they can be enabled if required
-          - id: CKV_AWS_174
-            comment: The default *.cloudfront.net certificate is used (no custom domain)
-          - id: CKV_AWS_68
-            comment: WAF is attached only when WebAclArn is set (prod uses the shared account Web ACL); data access requires a Cognito JWT
-          - id: CKV_AWS_310
-            comment: Single origin, no failover
-          - id: CKV2_AWS_32
-            comment: A custom security headers policy is applied
       guard:
         SuppressedRules:
           - CLOUDFRONT_ORIGIN_FAILOVER_ENABLED

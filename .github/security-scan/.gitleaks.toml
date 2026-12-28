@@ -1,0 +1,14 @@
+[extend]
+useDefault = true
+
+# Reason: two test state files and one masking test added in commit 7f62a75 hold a made-up access key with a
+# sequential alphabet. Only that exact value in those files is allowed. The bracket in the pattern keeps this
+# file from matching the rule itself.
+[[allowlists]]
+targetRules = ["aws-access-token"]
+condition = "AND"
+paths = [
+    '''^backend/tests/fixtures/tf-1\.5\.7-serial[89]\.tfstate$''',
+    '''^backend/tests/test_api\.py$''',
+]
+regexes = ['''^AKIA[A]BCDEFGHIJKLMNOP$''']

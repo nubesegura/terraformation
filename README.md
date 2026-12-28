@@ -213,7 +213,11 @@ If you run a large backfill, temporarily use `TableBillingMode=PAY_PER_REQUEST` 
 * An AWS account and permissions for CloudFormation/IAM/Lambda/DynamoDB/SQS/EventBridge/Cognito/CloudFront/S3.
 * An **existing states bucket** with **versioning enabled** (this project does not manage it).
 * Terraform ≥ 1.10 with `use_lockfile = true` (for the `.tflock` files).
-* **An S3 bucket for `sam package` artifacts** (same region; created automatically if it does not exist).
+* **An S3 bucket for `sam package` artifacts** (same region).
+
+> **Without an account baseline** (no artifacts bucket, EventBridge not enabled on the states bucket), turn on both
+> options, which are off by default: `CREATE_ARTIFACT_BUCKET=true` (creates the artifacts bucket) and
+> `MANAGE_NOTIFICATIONS=true` (enables EventBridge on the states bucket, keeping its notifications).
 * Local tools: AWS CLI v2, `make`, [`uv`](https://docs.astral.sh/uv/) (Python 3.13), Flutter (stable), `jq` (manual activation only).
 * Deploy the stack **in the same region as the states bucket** (EventBridge delivers events in that region; a stack rule checks it).
 
@@ -230,9 +234,9 @@ make check
 
 # 1) Variables (adjust to your case; use PROFILE=<profile> if you use AWS CLI profiles)
 export STATE_BUCKET=<states-bucket>
-# ARTIFACT_BUCKET is optional: if omitted it is derived from the naming standard
-# (bckt-<region>-terraformation-artifacts-<account>-<env>) and `make deploy` creates it if missing.
-# If you set it, the bucket is externally owned: it is only used, never created or reconfigured.
+# Existing artifacts bucket: it is only used, never created or reconfigured. Without one, `make deploy` stops unless
+# you add CREATE_ARTIFACT_BUCKET=true (bckt-<region>-terraformation-artifacts-<account>-<env>, created if missing).
+export ARTIFACT_BUCKET=<artifacts-bucket>   # leave it unset if you use CREATE_ARTIFACT_BUCKET=true
 export REGION=<states-bucket-region>
 export ENV=dev
 
@@ -243,8 +247,8 @@ make changeset ENV=$ENV REGION=$REGION STATE_BUCKET=$STATE_BUCKET
 make deploy ENV=$ENV REGION=$REGION STATE_BUCKET=$STATE_BUCKET
 #   With extra parameters, for example:
 #   make deploy ... EXTRA_PARAMS="LockAlertMinutes=45 EnablePlansApi=true EnableXRay=true"
-#   Shared accounts (bucket owner already enabled EventBridge, IAM boundary policy required):
-#   make deploy ... MANAGE_NOTIFICATIONS=false BOUNDARY_POLICY_NAME=<boundary-policy-name> ARTIFACT_BUCKET=<bucket>
+#   Without a baseline: make deploy ... CREATE_ARTIFACT_BUCKET=true MANAGE_NOTIFICATIONS=true
+#   IAM boundary policy required: make deploy ... BOUNDARY_POLICY_NAME=<boundary-policy-name>
 #   (the boundary ARN is derived from the caller account; stack tags are set by the Makefile: TEAM_OWNER, REPO_NAME)
 
 # 4) Create your Cognito user (no self sign-up; you will receive a temporary password by email)
@@ -263,11 +267,13 @@ The frontend URL appears in the stack's `WebUrl` output (`aws cloudformation des
 
 `PutBucketNotificationConfiguration` **replaces the whole** notification configuration of the bucket. Therefore:
 
-* **Automatic (default, `ManageBucketNotifications=true`)**: a custom resource reads the current configuration
+* **Automatic (`ManageBucketNotifications=true`, `MANAGE_NOTIFICATIONS=true`)**: a custom resource reads the current configuration
   (existing SNS/SQS/Lambda), sends it back **intact** and only adds `EventBridgeConfiguration`.
   Custom resource permissions: only `s3:GetBucketNotification` and `s3:PutBucketNotification`.
   Deleting the stack does **not** disable EventBridge (other consumers may depend on it) unless `DisableNotificationsOnDelete=true`.
-* **Manual (`ManageBucketNotifications=false`)**: the stack does not touch the bucket. Enable EventBridge yourself:
+  **Warning:** with `DisableNotificationsOnDelete=true`, turning the option off also disables EventBridge. First deploy with
+  `MANAGE_NOTIFICATIONS=true EXTRA_PARAMS=DisableNotificationsOnDelete=false`, then turn the option off.
+* **Manual (default, `ManageBucketNotifications=false`)**: the stack does not touch the bucket. Enable EventBridge yourself:
 
   ```bash
   make enable-eventbridge-manual STATE_BUCKET=<bucket> REGION=<region>            # dry-run: shows what would be sent
@@ -358,7 +364,7 @@ The main ones (full list in [`aws/infra/template.yaml`](aws/infra/template.yaml)
 |---|---|---|
 | `AppName`, `Environment` | `terraformation`, `dev` | Resource prefix/environment |
 | `StateBucketName` / `StateBucketRegion` | — | States bucket and its region (must match the stack's) |
-| `ManageBucketNotifications` | `true` | `false` = enable EventBridge manually |
+| `ManageBucketNotifications` | `false` | `true` = the stack enables EventBridge; `false` = enable it manually |
 | `TableBillingMode` | `PROVISIONED` | `PAY_PER_REQUEST` for on-demand |
 | `LockAlertMinutes` | `30` | Alert threshold for active locks |
 | `ReconcileSchedule` | `rate(7 days)` | Reconciliation frequency |
@@ -394,7 +400,7 @@ Structured (JSON) logs in CloudWatch: `/aws/lambda/<app>-<env>-{ingest,locks,bac
 * **Encryption**: AWS-managed keys (DynamoDB, SQS-SSE, S3 SSE-S3) — no KMS cost.
 * **API**: Cognito + native JWT authorizer, CORS restricted to the CloudFront domain, throttling, no public docs.
 * **Frontend**: private S3 bucket + CloudFront with OAC, mandatory HTTPS and security headers (CSP, HSTS, `frame-ancestors 'none'`).
-* **Validated templates** with `cfn-lint`, `checkov` (0 findings; justified skips in `Metadata`) and custom `cfn-guard` rules (`aws/infra/guard`).
+* **Validated templates** with `cfn-lint`, the organization's Checkov rules (`infra-scan` workflow) and custom `cfn-guard` rules (`aws/infra/guard`).
 * No credentials, account IDs or real bucket names in the repo (anonymized fixtures).
 
 ---
@@ -403,7 +409,7 @@ Structured (JSON) logs in CloudWatch: `/aws/lambda/<app>-<env>-{ingest,locks,bac
 
 ```bash
 make install        # Python 3.13 venv + dependencies
-make check          # ruff, mypy, pytest (moto), core tests alone, OpenAPI in sync, cfn-lint, sam validate, AWS map, checkov
+make check          # ruff, mypy, pytest (moto), core tests alone, OpenAPI in sync, cfn-lint, sam validate, AWS map
 make test-core      # core tests with only the core installed (no cloud library)
 make openapi        # regenerate docs/openapi.yaml after changing the API
 make guard          # cfn-guard (requires the binary)
