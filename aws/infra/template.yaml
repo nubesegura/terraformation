@@ -15,7 +15,7 @@ Metadata:
       - Label: { default: Locks and synchronization }
         Parameters: [LockAlertMinutes, ReconcileSchedule, ReconcileEnabled, IngestReservedConcurrency, MaxStateBytes, DlqRetentionSeconds, AlarmTopicArn]
       - Label: { default: API and frontend }
-        Parameters: [ThrottlingRateLimit, ThrottlingBurstLimit, ExtraWebOrigin, WebAclArn, EnablePlansApi, EnableBedrockSummary, BedrockModelId, CognitoDeletionProtection]
+        Parameters: [ThrottlingRateLimit, ThrottlingBurstLimit, ExtraWebOrigin, GcpWebOrigin, WebAclArn, EnablePlansApi, EnableBedrockSummary, BedrockModelId, CognitoDeletionProtection]
 
 Parameters:
   AppName:
@@ -100,6 +100,14 @@ Parameters:
     Type: String
     Default: ""
     Description: Extra origin for local development (CORS and Cognito callback), e.g. http://localhost:8080
+  GcpWebOrigin:
+    Type: String
+    Default: ""
+    AllowedPattern: "^(https://[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+)?$"
+    ConstraintDescription: Use https://<host> in lowercase, with no port, path, trailing slash or wildcard, or leave it empty.
+    Description: >-
+      Address of the site of the Google Cloud edition (https://<host>, no trailing slash). It adds a separate Cognito app
+      client for that site; this API does not accept its tokens. Empty = nothing is created.
   EnablePlansApi:
     Type: String
     Default: "false"
@@ -126,6 +134,9 @@ Parameters:
     Default: ""
     AllowedPattern: "^(arn:aws:wafv2:us-east-1:[0-9]{12}:global/webacl/[A-Za-z0-9._-]+/[A-Za-z0-9-]+)?$"
     Description: ARN of an existing shared WAFv2 Web ACL (CLOUDFRONT scope, us-east-1) to attach to the CloudFront distribution. Empty = no Web ACL. The stack never creates one.
+
+Conditions:
+  HasGcpWeb: !Not [!Equals [!Ref GcpWebOrigin, ""]]
 
 Rules:
   BucketRegionMatchesStack:
@@ -195,6 +206,7 @@ Resources:
         TableArn: !GetAtt Storage.Outputs.TableArn
         WebDomain: !GetAtt Web.Outputs.DomainName
         ExtraWebOrigin: !Ref ExtraWebOrigin
+        GcpWebOrigin: !Ref GcpWebOrigin
         LockAlertMinutes: !Ref LockAlertMinutes
         LogRetentionDays: !Ref LogRetentionDays
         LogLevel: !Ref LogLevel
@@ -216,6 +228,9 @@ Outputs:
   UserPoolId: { Value: !GetAtt Api.Outputs.UserPoolId }
   SpaClientId: { Value: !GetAtt Api.Outputs.SpaClientId }
   CognitoDomain: { Value: !GetAtt Api.Outputs.CognitoDomain }
+  GcpSpaClientId:
+    Condition: HasGcpWeb
+    Value: !GetAtt Api.Outputs.GcpSpaClientId
   TableName: { Value: !GetAtt Storage.Outputs.TableName }
   DlqUrl: { Value: !GetAtt Storage.Outputs.DlqUrl }
   BackfillFunctionName: { Value: !GetAtt Ingestion.Outputs.BackfillFunctionName }

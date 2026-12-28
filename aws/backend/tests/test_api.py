@@ -464,3 +464,12 @@ def test_aws_resources_skip_unreadable_state_and_log_only_counts(client, svc, la
     assert r.status_code == 200 and r.json()["linked"] == []
     (msg,), fields = logged[0]
     assert msg == "cross_state_read" and fields["states_skipped"] == 1 and FN not in str(fields)
+
+
+def test_google_secret_is_not_searchable(client, aws, ctx):
+    secret = "Zz9" * 20
+    body = _tfstate("google_thing", "g", {"dsn": "password=" + secret})
+    vid = aws["s3"].put_object(Bucket=BUCKET, Key="proj-g/terraform.tfstate", Body=body)["VersionId"]
+    ref = StateRef("proj-g", "default", "terraform.tfstate")
+    ingest_version(ctx, ref, "proj-g/terraform.tfstate", vid, "2026-01-01T00:00:00Z", len(body))
+    assert client.get("/api/search", params={"attribute_value": secret}).json()["items"] == []

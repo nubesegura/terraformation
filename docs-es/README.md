@@ -247,6 +247,23 @@ make backfill ENV=$ENV REGION=$REGION
 
 La URL del frontend aparece en el output `WebUrl` del stack (`aws cloudformation describe-stacks --stack-name terraformation-$ENV`).
 
+**Sitio de la edición Google Cloud (`GcpWebOrigin`).** `EXTRA_PARAMS=GcpWebOrigin=https://<host>` (sin barra final) lo
+registra.
+
+* **Cambiar:** edita el valor en `EXTRA_PARAMS` y despliega.
+* **Quitar:** borrarlo de `EXTRA_PARAMS` conserva el valor anterior, y el workflow de despliegue no puede enviar uno vacío.
+  Bórralo ahí y luego ejecuta en local, desde el commit desplegado (el segundo comando aplica sin preguntar):
+
+  ```bash
+  make changeset ENV=$ENV REGION=$REGION STATE_BUCKET=$STATE_BUCKET ARTIFACT_BUCKET=$ARTIFACT_BUCKET EXTRA_PARAMS='GcpWebOrigin=\"\"'
+  make deploy    ENV=$ENV REGION=$REGION STATE_BUCKET=$STATE_BUCKET ARTIFACT_BUCKET=$ARTIFACT_BUCKET EXTRA_PARAMS='GcpWebOrigin=\"\"'
+  ```
+
+  Los parámetros no nombrados conservan su valor, salvo los que el Makefile siempre envía: repite el `REGION`,
+  `STATE_BUCKET` y, si no es `false`, `MANAGE_NOTIFICATIONS` desplegados.
+* Cambiarlo o quitarlo no cierra las sesiones abiertas: se pueden renovar hasta 12 horas después de un cambio, y un token de
+  acceso sigue válido hasta 60 minutos después de quitarlo. Registrarlo de nuevo crea otro client id.
+
 ### Activación de EventBridge en el bucket
 
 `PutBucketNotificationConfiguration` **reemplaza toda** la configuración de notificaciones del bucket. Por eso:

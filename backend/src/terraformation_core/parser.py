@@ -7,7 +7,7 @@ import json
 import re
 from typing import Any
 
-from terraformation_core.masking import MASK, apply_sensitive_paths, mask_leaf
+from terraformation_core.masking import MASK, apply_sensitive_paths, mask_leaf, mask_resource
 from terraformation_core.models import Instance, Output, ParsedState, StateSummary
 
 MAX_VALUE_LEN = 4096
@@ -44,30 +44,42 @@ def _scalar(value: Any) -> str:
     return str(value)
 
 
-def flatten(value: Any, prefix: str = "", out: dict[str, str] | None = None) -> dict[str, str]:
-    """Flattens attributes to ``dotted.key`` skipping nulls and applying masking."""
+def flatten(
+    value: Any, prefix: str = "", out: dict[str, str] | None = None, *, mask: bool = True
+) -> dict[str, str]:
+    """Flattens attributes to ``dotted.key`` skipping nulls and applying masking.
+
+    ``mask=False`` keeps whole raw values: only to digest them, never to store or return them.
+    """
     out = {} if out is None else out
     if isinstance(value, dict):
         if not value and prefix:
             out[prefix] = "{}"
         for k in sorted(value):
-            flatten(value[k], f"{prefix}.{k}" if prefix else str(k), out)
+            flatten(value[k], f"{prefix}.{k}" if prefix else str(k), out, mask=mask)
     elif isinstance(value, list):
         if not value and prefix:
             out[prefix] = "[]"
         for i, item in enumerate(value):
-            flatten(item, f"{prefix}.{i}" if prefix else str(i), out)
+            flatten(item, f"{prefix}.{i}" if prefix else str(i), out, mask=mask)
     elif value is None:
         return out
     else:
         text = _scalar(value)
-        text = mask_leaf(prefix, text)
-        out[prefix] = text[:MAX_VALUE_LEN]
+        out[prefix] = mask_leaf(prefix, text)[:MAX_VALUE_LEN] if mask else text
     return out
 
 
 def _digest(obj: Any) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _hidden_digests(raw_attrs: Any, attributes: dict[str, str]) -> dict[str, str]:
+    """Digest of each raw value that masking hid, to tell later whether it changed."""
+    if MASK not in attributes.values():
+        return {}
+    raw = flatten(raw_attrs, mask=False)
+    return {k: _digest(v) for k, v in raw.items() if attributes.get(k, MASK) == MASK}
 
 
 def _index_suffix(index: Any) -> str:
@@ -112,6 +124,7 @@ def parse_state(raw: bytes | str | dict[str, Any]) -> ParsedState:
             sensitive=bool(o.get("sensitive", False)),
             type=_type_str(o.get("type", "")),
             value=_output_value(o.get("value"), bool(o.get("sensitive", False))),
+            raw_digest=_digest(o.get("value")),
         )
         for name, o in sorted((data.get("outputs") or {}).items())
         if isinstance(o, dict)
@@ -136,6 +149,8 @@ def parse_state(raw: bytes | str | dict[str, Any]) -> ParsedState:
             if raw_attrs is None:
                 raw_attrs = inst.get("attributes_flat") or {}
             masked = apply_sensitive_paths(raw_attrs, inst.get("sensitive_attributes") or [])
+            mask_resource(rtype, masked)
+            attributes = flatten(masked)
             instances.append(
                 Instance(
                     address=address,
@@ -148,9 +163,10 @@ def parse_state(raw: bytes | str | dict[str, Any]) -> ParsedState:
                     provider=provider,
                     status=inst.get("status"),
                     deposed=deposed,
-                    attributes=flatten(masked),
+                    attributes=attributes,
                     dependencies=sorted(inst.get("dependencies") or []),
                     raw_digest=_digest(raw_attrs),
+                    hidden_digests=_hidden_digests(raw_attrs, attributes),
                 )
             )
     return ParsedState(

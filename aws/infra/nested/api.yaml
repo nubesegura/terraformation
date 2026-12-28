@@ -10,6 +10,7 @@ Parameters:
   TableArn: { Type: String }
   WebDomain: { Type: String, Description: CloudFront domain (without https://) }
   ExtraWebOrigin: { Type: String, Default: "", Description: "Additional origin for local development (e.g. http://localhost:8080)" }
+  GcpWebOrigin: { Type: String, Default: "", Description: "Site of the Google Cloud edition (https://<host>); empty = no app client for it" }
   LockAlertMinutes: { Type: Number }
   LogRetentionDays: { Type: Number }
   LogLevel: { Type: String }
@@ -29,6 +30,7 @@ Conditions:
   PlansOn: !Equals [!Ref EnablePlansApi, "true"]
   BedrockOn: !Equals [!Ref EnableBedrockSummary, "true"]
   HasExtraOrigin: !Not [!Equals [!Ref ExtraWebOrigin, ""]]
+  HasGcpWeb: !Not [!Equals [!Ref GcpWebOrigin, ""]]
 
 Globals:
   Function:
@@ -113,6 +115,37 @@ Resources:
     Properties:
       UserPoolId: !Ref UserPool
       ClientId: !Ref SpaClient
+      UseCognitoProvidedValues: true
+
+  # Sign-in for the site of the Google Cloud edition: same users, separate app client. It is deliberately absent from the
+  # audience of the HTTP API authorizer below, so this API refuses its tokens.
+  GcpSpaClient:
+    Type: AWS::Cognito::UserPoolClient
+    Condition: HasGcpWeb
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: !Sub "${AppName}-${Environment}-gcp-spa"
+      GenerateSecret: false
+      AllowedOAuthFlowsUserPoolClient: true
+      AllowedOAuthFlows: [code]
+      AllowedOAuthScopes: [openid, email, profile]
+      SupportedIdentityProviders: [COGNITO]
+      CallbackURLs: [!Sub "${GcpWebOrigin}/"]
+      LogoutURLs: [!Sub "${GcpWebOrigin}/"]
+      ExplicitAuthFlows: [ALLOW_REFRESH_TOKEN_AUTH]
+      PreventUserExistenceErrors: ENABLED
+      EnableTokenRevocation: true
+      AccessTokenValidity: 60
+      IdTokenValidity: 60
+      RefreshTokenValidity: 12
+      TokenValidityUnits: { AccessToken: minutes, IdToken: minutes, RefreshToken: hours }
+
+  GcpManagedLoginBranding:
+    Type: AWS::Cognito::ManagedLoginBranding
+    Condition: HasGcpWeb
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientId: !Ref GcpSpaClient
       UseCognitoProvidedValues: true
 
   PlansResourceServer:
@@ -319,6 +352,9 @@ Outputs:
   ApiUrl: { Value: !Sub "https://${HttpApi}.execute-api.${AWS::Region}.amazonaws.com" }
   UserPoolId: { Value: !Ref UserPool }
   SpaClientId: { Value: !Ref SpaClient }
+  GcpSpaClientId:
+    Condition: HasGcpWeb
+    Value: !Ref GcpSpaClient
   PlansClientId:
     Condition: PlansOn
     Value: !Ref PlansClient

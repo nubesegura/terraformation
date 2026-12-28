@@ -1,3 +1,6 @@
+import json
+from unittest.mock import MagicMock
+
 import boto3
 
 from terraformation.ingest import finalize_key, ingest_version, process_state_event
@@ -161,3 +164,21 @@ def test_search_gsi(aws, ctx, fixture_bytes):
     r = aws["table"].query(IndexName="GSI2", KeyConditionExpression=Key("GSI2PK").eq("RNAME#logs"))
     assert r["Items"][0]["type"] == "aws_s3_bucket"
     assert boto3  # silencia import
+
+
+def test_google_secret_is_not_stored_or_logged(aws, ctx):
+    secret = "Zz9" * 20
+    body = json.dumps(
+        {
+            "version": 4,
+            "resources": [
+                {"type": "t", "name": "n", "instances": [{"attributes": {"dsn": "password=" + secret}}]}
+            ],
+        }
+    )
+    ctx.logger = MagicMock()
+    for text in (body, body[:-1]):  # the second one is cut: recorded as unreadable and logged
+        vid = aws["s3"].put_object(Bucket=BUCKET, Key=KEY, Body=text)["VersionId"]
+        process_state_event(ctx, s3_event("Object Created", KEY, vid))
+    assert ctx.logger.warning.called and len(items(aws, "RES#")) == 1
+    assert secret not in str(plain(aws["table"].scan()["Items"])) + str(ctx.logger.mock_calls)
