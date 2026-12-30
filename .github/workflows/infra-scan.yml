@@ -1,7 +1,7 @@
 name: infra-scan
 
 # Checkov with only the organization's rules. This repository is public, so it cannot call the private shared
-# workflow: it checks out the rules at the commit of a release and runs their tool (in-repository job of the rules
+# workflow: it checks out the newest rules (main) and runs their tool (in-repository job of the rules
 # repository, docs/consumer-usage.md). Exceptions live only there. Pull requests from forks get no secrets and fail.
 on:
   push:
@@ -18,8 +18,7 @@ concurrency:
 
 env:
   RULES_REPOSITORY: nubesegura/nubesegura-checkov-custom-rules
-  RULES_COMMIT: f92063c6d5307bc4f364d55a7b9583e44cee55de # v1.4.0
-  RULES_DISPLAY: v1.4.0
+  RULES_REF: main # always the newest rules, on purpose: a fixed version hides new controls
   SCAN_DIRECTORY: aws/infra
   BRANCH_ENVIRONMENTS: develop=dev,main=prod
 
@@ -40,7 +39,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ${{ env.RULES_REPOSITORY }}
-          ref: ${{ env.RULES_COMMIT }}
+          ref: ${{ env.RULES_REF }}
           token: ${{ secrets.CHECKOV_RULES_READ_TOKEN }}
           path: checkov-custom-rules
           persist-credentials: false
@@ -103,6 +102,6 @@ jobs:
             --repo="$REPOSITORY" \
             --branch="$BRANCH" \
             --event="$EVENT_NAME" \
-            --rules-ref="$RULES_DISPLAY" \
+            --rules-ref="$RULES_REF@$(git rev-parse --short HEAD)" \
             --notice="$NOTICE" \
             --exceptions exceptions.yaml
